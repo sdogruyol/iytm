@@ -122,7 +122,7 @@ one file.
   searches come up as you type.
 - **Everything by an artist:** the popular songs first, then all of them, the albums, the singles and EPs.
 - **A Home made from your taste.** What you played last, mixes of your artists, picks from your likes and
-  playlists. On the first day it has YouTube Music's own mixes, hits and new releases.
+  playlists, with YouTube Music's own mixes, hits and new releases under them.
 - **A radio from any song.** Start it, and the queue fills with music like it.
 - **Autoplay.** When the queue ends, similar songs follow.
 - **Right click a song** to play it next, queue it, go to its artist or album, or copy its link.

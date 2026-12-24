@@ -559,7 +559,8 @@ pub def selftest(win : Kilim::Window::Window, app : App, player : Player, bmp : 
   return fail(win, "a song without its pages went to #{app.page_id}, not #{song.album_id}") unless app.page_id == song.album_id
   puts "pages: a song without its pages went to its album #{app.page_name}"
   # The home page is the user's own: what they played, liked and listed,
-  # and mixes of their artists; one of their playlists opens from it.
+  # and mixes of their artists, with YouTube Music's shelves under those; one
+  # of their playlists opens from it.
   app.load_home
   app.show(View::Home)
   return fail(win, "the home page is not the user's own") unless app.home_own
@@ -567,6 +568,7 @@ pub def selftest(win : Kilim::Window::Window, app : App, player : Player, bmp : 
   own = app.home_shelves.map(&.title)
   puts "own home: #{own.join(" | ")}"
   return fail(win, "the own home page lacks Listen again or a mix") unless own.includes?(app.tr.t("home.again")) && own.any? { |t| t.ends_with?(" mix") }
+  return fail(win, "the own home page has nothing of YouTube Music's") unless app.home_shelves.any? { |sh| sh.cards.any? { |c| c.kind == "playlist" } }
   # The artists show their pictures: kept from their pages, or asked for.
   artist_cards = ->{ app.home_shelves.flat_map(&.cards).select { |c| c.kind == "artist" } }
   return fail(win, "the own home page has no artists") if artist_cards.call.empty?
