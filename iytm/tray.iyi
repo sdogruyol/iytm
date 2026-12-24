@@ -2,6 +2,7 @@
 # as the app is open. Minimising the window and closing it both hide it: it
 # leaves the taskbar and the music plays on. A click on the icon brings it
 # back; the menu of a right click has the player's buttons and the way out.
+# Settings can have closing the window end the app instead.
 #
 # The icon's messages come to the main window as TRAY_MSG. When there is no
 # icon, as with no taskbar running, nothing is hidden, since nothing could
@@ -91,10 +92,14 @@ pub class TrayIcon
   # play or pause, next, previous, quit.
   property texts : Proc(Array(String))
   property on_act : Proc(TrayAct, Nil)
+  # Whether closing the window hides it, as minimising always does, or ends
+  # the app; asked each time.
+  property close_hides : Proc(Bool)
 
   def initialize(@win : Kilim::Window::Window)
     @texts = -> { [] of String }
     @on_act = ->(_a : TrayAct) { nil }
+    @close_hides = -> { true }
     @on = false
     @there = false
     @quitting = false
@@ -157,7 +162,7 @@ pub class TrayIcon
     # The low four bits of a system command are Windows' own.
     return put_away if msg == WM_SYSCOMMAND && (wp & 0xFFF0_u64) == SC_MINIMIZE
     if msg == WM_CLOSE
-      return put_away unless @quitting
+      return true if !@quitting && @close_hides.call && put_away
       close
     end
     false

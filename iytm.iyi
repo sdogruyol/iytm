@@ -130,6 +130,7 @@ def main : Int32
   # The icon beside the clock, which minimising and closing hide the window to.
   tray = TrayIcon.new(win)
   tray.texts = -> { ["tray.open", "keys.play", "keys.next", "keys.previous", "tray.quit"].map { |k| app.tr.t(k) } }
+  tray.close_hides = -> { app.lib.close_hides }
   tray.on_act = ->(act : TrayAct) do
     case act
     in .open?       then island.bring_main

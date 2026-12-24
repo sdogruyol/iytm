@@ -65,8 +65,8 @@ the one of your file:
 <details>
 <summary><b>Update, move or uninstall</b></summary>
 
-**Update:** quit iytm from its icon beside the clock and put the new exe in the old one's place. Your library stays. Windows may ask
-once more, as the exe is a new one.
+**Update:** quit iytm from its icon beside the clock and put the new exe in the old one's place. Your
+library stays. Windows may ask once more, as the exe is a new one.
 
 **Move:** put the exe where you like and open it once from there. The Start menu follows.
 
@@ -156,7 +156,8 @@ is gone while an app fills the screen.
 ### 🪟 At home in Windows
 
 - **It plays on beside the clock.** Minimise or close the window and iytm goes to its icon there. Click the
-  icon to bring it back, or right click it for the buttons and to quit.
+  icon to bring it back, or right click it for the buttons and to quit. Settings can have closing quit
+  instead.
 - **Media keys** work while you are in another window.
 - **Windows' media card,** in Quick Settings and on the lock screen, has the cover and the buttons, and a
   timeline you can drag where Windows shows one.
