@@ -309,6 +309,11 @@ pub def selftest(win : Kilim::Window::Window, app : App, player : Player, bmp : 
   auto = wait(win, 600) { app.tick; app.queue.size > 1 }
   return fail(win, "autoplay added nothing: #{app.info.text}") unless auto && app.queue[0].id == app.results[2].id
   puts "autoplay: #{app.queue.size} songs after #{app.queue[0].title}"
+  # The playing song large in the middle, and back.
+  app.nav_big
+  return fail(win, "the now playing view did not open") unless app.big?
+  app.show(View::Search)
+  return fail(win, "the now playing view stayed over the search") if app.big?
   # Off, a queue of one song stays one song.
   app.toggle_autoplay
   return fail(win, "autoplay did not turn off") if app.lib.autoplay
@@ -410,6 +415,26 @@ pub def selftest(win : Kilim::Window::Window, app : App, player : Player, bmp : 
   return fail(win, "the latest search is not first: #{app.lib.searches}") unless app.lib.searches[0] == app.last_query
   puts "search history: #{app.lib.searches.size} kept, #{offered.children.size - 1} offered, “#{app.lib.searches[0]}” first"
   app.hide_suggestions
+  # YouTube Music's suggestions: none are asked for unless they are on.
+  return fail(win, "suggestions are on by default") if app.lib.suggest
+  app.suggest("ceza")
+  wait(win, 15) { app.tick; false }
+  return fail(win, "suggestions were asked for while they are off") unless app.hints_of.empty?
+  app.toggle_hints
+  win.ui.focus(app.search_box)
+  app.search_box.text = "cez"
+  app.suggest("cez")
+  app.search_box.text = "ceza"
+  app.suggest("ceza")
+  came = wait(win, 100) { app.tick; app.hints_of == "ceza" }
+  return fail(win, "no suggestions for “ceza”: #{app.hints.size}") unless came && app.hints.size >= 3 && !app.suggestions.nil?
+  wait(win, 4) { app.tick; false }
+  win.screenshot(bmp.sub(".bmp", ".hints.bmp"))
+  puts "suggestions: none while off; for “ceza” #{app.hints.join(", ")}"
+  app.toggle_hints
+  app.search_box.text = ""
+  app.suggest("")
+  app.hide_suggestions
   # Playlists move in the sidebar, as a drag onto another one moves them.
   lists = app.lib.playlists.map(&.name)
   if lists.size >= 2
@@ -455,6 +480,34 @@ pub def selftest(win : Kilim::Window::Window, app : App, player : Player, bmp : 
   app.toggle_mute
   return fail(win, "unmute did not come back to #{before}") unless wait(win, 20) { app.tick; player.status.volume == before.to_f64 }
   puts "mute: silent, then back to #{before}%"
+  # The microphone says what it is for while the pointer is on it.
+  # The pointer is put there again and again, as a real mouse may move too.
+  mic = app.lyrics_btn.bounds
+  came = wait(win, 40) do
+    win.inject(Kilim::Event::MouseMove.new(mic.x + mic.w / 2, mic.y + mic.h / 2))
+    app.lyrics_hint.slid == 1.0
+  end
+  return fail(win, "the microphone's hint did not come") unless came
+  win.screenshot(bmp.sub(".bmp", ".hint.bmp"))
+  went = wait(win, 40) do
+    win.inject(Kilim::Event::MouseMove.new(mic.x + mic.w / 2, mic.y - 200))
+    app.lyrics_hint.slid == 0.0
+  end
+  return fail(win, "the microphone's hint did not go") unless went
+  puts "hint: “#{app.lyrics_hint.text}” beside the microphone, gone with the pointer"
+  # The volume bar, dragged: heard on the way and not only once it is let go.
+  b = app.vol.bounds
+  y = b.y + b.h / 2
+  win.inject(Kilim::Event::MouseDown.new(b.x + b.w * 0.8_f32, y, Kilim::Event::MouseButton::Left))
+  [0.6_f32, 0.4_f32].each do |f|
+    win.inject(Kilim::Event::MouseMove.new(b.x + b.w * f, y))
+    want = app.lib.volume.to_f64
+    held = wait(win, 20) { app.tick; player.status.volume == want }
+    return fail(win, "the volume did not follow the drag: #{player.status.volume}") unless held && (want / 100 - f).abs < 0.05
+  end
+  win.inject(Kilim::Event::MouseUp.new(b.x + b.w * 0.4_f32, y, Kilim::Event::MouseButton::Left))
+  app.set_volume(before / 100.0)
+  puts "volume: follows the bar while it is dragged"
   # The island: shown always while a song plays, at the top middle of the
   # screen; open, its play/pause button pauses and resumes; off, it goes.
   return fail(win, "the island's rule is wrong") unless island_rule_ok?
@@ -584,6 +637,25 @@ pub def selftest(win : Kilim::Window::Window, app : App, player : Player, bmp : 
   end
   wait(win, 120) { app.tick; false }
   win.screenshot(bmp.sub(".bmp", ".home.bmp"))
+  # A song's card plays it, once however often it is pressed while the song is
+  # on its way; then the card pauses it, and lets it go on.
+  other = app.home_shelves.flat_map(&.cards).find { |c| (t = c.track) ? t.id != app.playing_id : false }
+  return fail(win, "the own home page has no other song") if other.nil?
+  before = app.queue.size
+  5.times { app.open_card(other) }
+  return fail(win, "a card pressed five times put #{app.queue.size - before} songs in the queue") unless app.queue.size == before + 1
+  return fail(win, "a song on its way does not show it") unless app.waiting? && app.shelf_view.now_icon.starts_with?("wait-")
+  win.screenshot(bmp.sub(".bmp", ".home.wait.bmp"))
+  heard = ->{ st = app.last_status; !app.waiting? && !st.paused && (st.position || 0.0) > 0.5 }
+  return fail(win, "the card's song did not play: #{state(app, player)}") unless wait(win, 400) { app.tick; heard.call }
+  return fail(win, "the playing song's card shows #{app.shelf_view.now_icon}") unless app.shelf_view.now_icon == "pause"
+  at_ = app.last_status.position || 0.0
+  app.open_card(other)
+  return fail(win, "the playing song's card did not pause it") unless wait(win, 50) { app.tick; app.last_status.paused && app.shelf_view.now_icon == "play" }
+  app.open_card(other)
+  return fail(win, "the paused song's card did not let it go on") unless wait(win, 50) { app.tick; heard.call }
+  return fail(win, "the card started the song over") if (app.last_status.position || 0.0) < at_ || app.queue.size != before + 1
+  puts "own home: a card pressed five times plays its song once, then pauses it and lets it go on"
   mine = app.home_shelves.flat_map(&.cards).find { |c| c.kind == "mine" }
   return fail(win, "the own home page has no playlist of the user's") if mine.nil?
   app.open_card(mine)

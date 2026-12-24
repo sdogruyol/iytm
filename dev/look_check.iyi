@@ -5,7 +5,7 @@ import iytm/shots::{shots_tracks}
 import iytm/style::{STYLE, TYPES}
 import github.com/tuntii/kilim/kilim/css::{Stylesheet, StyleError}
 import iytm/listening::{heat, minutes_7d, level, prune, weekday}
-import iytm/shelf::{step_card}
+import iytm/shelf::{step_card, shelf_grid}
 import iytm/island::{spring, lyric_at}
 import iytm/lyrics::{Line}
 import iytm/fit::{fit, digits, digits_width}
@@ -50,6 +50,13 @@ def main : Int32
   return fail("down from the last shelf") unless step_card({2, 2}, "down", sizes) == {2, 2}
   return fail("up") unless step_card({2, 2}, "up", sizes) == {1, 0}
   return fail("up skips an empty shelf") unless step_card({2, 1}, "up", [2, 0, 3]) == {0, 1}
+  # Whole cards across a shelf at every width: none cut, none under 136 wide,
+  # and 8 left at both ends for the selected card's frame.
+  (304..2600).each do |w|
+    n, side, gap = shelf_grid(w.to_f32)
+    used = n * side + (n - 1) * gap + 16
+    return fail("a shelf #{w} wide: #{n} cards of #{side}, #{gap} apart, take #{used}") unless n > 1 && side >= 136 && gap >= 16 && gap < 34 && (used - w).abs < 0.1
+  end
   # The island's spring: from 0, past 1 by about 6%, and back to 1.
   return fail("spring(0) is #{spring(0.0)}") unless spring(0.0) == 0.0
   return fail("spring(1) is #{spring(1.0)}") unless spring(1.0) == 1.0

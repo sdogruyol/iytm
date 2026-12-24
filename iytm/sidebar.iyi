@@ -17,11 +17,12 @@ pub def mix(a : Color, b : Color, t : Float64) : Color
   Color.new(f.call(a.r, b.r), f.call(a.g, b.g), f.call(a.b, b.b), f.call(a.a, b.a))
 end
 
-# iytm's mark and name.
+# iytm's logo and name, and its version small beside it.
 pub class Brand < Widget
   getter name : String
+  getter version : String
 
-  def initialize(@name : String)
+  def initialize(@name : String, @version : String)
   end
 
   pub def preferred(c : Canvas) : Size
@@ -32,9 +33,13 @@ pub class Brand < Widget
     b = bounds
     s = 30_f32
     my = b.y + (b.h - s) / 2
-    Iytm::Icons.draw(c, "mark", Rect.new(b.x, my, s, s), c.palette.accent)
+    Iytm::Icons.draw_logo(c, Rect.new(b.x, my, s, s))
     f = Font.new(18_f32, true)
-    c.text(b.x + s + 8, b.y + (b.h - c.line_height(f)) / 2, @name, c.palette.fg, f)
+    y = b.y + (b.h - c.line_height(f)) / 2
+    c.text(b.x + s + 8, y, @name, c.palette.fg, f)
+    small = Font.new(11_f32)
+    # On the name's line of writing.
+    c.text(b.x + s + 8 + c.measure(@name, f).w + 6, y + (c.line_height(f) - c.line_height(small)) * 0.78_f32, @version, c.palette.muted, small)
   end
 end
 
@@ -165,28 +170,47 @@ pub class ListeningCard < Widget
   end
 end
 
-# A status line: a dot, green while *on*, grey when not, and its text.
-pub class StatusRow < Widget
+# How something iytm needs stands, in half the sidebar's width: its icon, a
+# word, and a dot on the icon: green while it works, grey while it is not known
+# or not in use. When it fails, the chip is in the danger colour.
+pub class StatusChip < Widget
   getter text : String = ""
-  getter on : Bool = false
+  getter ok : Bool? = nil
 
-  pub def set(text : String, on : Bool) : Nil
-    return if text == @text && on == @on
+  def initialize(@icon : String)
+    self.sizing = Sizing.fill
+  end
+
+  pub def style_type : String
+    "status-chip"
+  end
+
+  pub def set(text : String, ok : Bool?) : Nil
+    return if text == @text && ok == @ok
     @text = text
-    @on = on
+    @ok = ok
+    ok == false ? add_class("bad") : remove_class("bad")
     invalidate
   end
 
   pub def preferred(c : Canvas) : Size
-    Size.new(c.measure(@text).w + 20, 26_f32)
+    Size.new(c.measure(@text).w + 38, 34_f32)
   end
 
   pub def draw(c : Canvas) : Nil
     b = bounds
-    good = c.palette.dark ? Color.new(34_u8, 197_u8, 94_u8) : Color.new(22_u8, 163_u8, 74_u8)
-    d = 8_f32
-    c.fill_round_rect(Rect.new(b.x + 4, b.y + (b.h - d) / 2, d, d), d / 2, @on ? good : c.palette.border)
-    f = Font.new(13_f32)
-    c.text(b.x + 20, b.y + (b.h - c.line_height(f)) / 2, fit(c, @text, b.w - 20, f), @on ? c.palette.fg : c.palette.muted, f)
+    s = style
+    c.fill_round_rect(b, s.radius, s.background)
+    k = 16_f32
+    y = b.y + (b.h - k) / 2
+    Iytm::Icons.draw(c, @icon, Rect.new(b.x + 9, y, k, k), s.color)
+    # The dot on the icon's corner, with a little of the chip around it.
+    unless @ok == false
+      good = c.palette.dark ? Color.new(34_u8, 197_u8, 94_u8) : Color.new(22_u8, 163_u8, 74_u8)
+      c.fill_round_rect(Rect.new(b.x + 18, y + 9, 10_f32, 10_f32), 5_f32, s.background)
+      c.fill_round_rect(Rect.new(b.x + 20, y + 11, 6_f32, 6_f32), 3_f32, @ok ? good : s.border_color)
+    end
+    f = Font.new(12_f32)
+    c.text(b.x + 32, b.y + (b.h - c.line_height(f)) / 2, fit(c, @text, b.w - 38, f), s.color, f)
   end
 end

@@ -534,6 +534,8 @@ pub class Engine
   @failed = {} of String => String
   @paused = false
   @volume = 80
+  # The factor of the volume at the last sample written; -1 before the first.
+  @loud = -1.0
   @repeat = 0
   # The second a Load is to wait at, until its track is in.
   @hold : Float64? = nil
@@ -1294,21 +1296,26 @@ pub class Engine
   # fades in; false when the device does not take them.
   def write_out(t : Track, n : Int32, sp : Output) : Bool
     v = @volume / 100.0
-    loud = v * v * v
-    ga = loud * level(t)
+    to = v * v * v
+    # A volume that changed is reached over this write: a jump would crackle.
+    loud = @loud < 0 ? to : @loud
+    by = (to - loud) / n
+    @loud = to
+    ga = level(t)
     inc = fading_in(t)
     m = 0
     gb = 0.0
     if inc
       fill(inc, n)
       m = Math.min(n, inc.avail)
-      gb = loud * level(inc)
+      gb = level(inc)
     end
     a = t.fifo
     ai = t.fifo_at
     pos = t.written
     i = 0
     while i < n
+      loud += by
       l = a[ai + 2 * i] * ga
       r = a[ai + 2 * i + 1] * ga
       if inc && i < m
@@ -1320,8 +1327,8 @@ pub class Engine
         l = l * go + b[bi + 2 * i] * gb * gi
         r = r * go + b[bi + 2 * i + 1] * gb * gi
       end
-      @stereo[2 * i] = clip(l)
-      @stereo[2 * i + 1] = clip(r)
+      @stereo[2 * i] = clip(l * loud)
+      @stereo[2 * i + 1] = clip(r * loud)
       i += 1
     end
     return false unless sp.write(@stereo, 0, n)

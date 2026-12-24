@@ -8,7 +8,7 @@ module iytm/main_window
 import github.com/tuntii/kilim
 import github.com/tuntii/kilim/kilim/widget::{Widget, Context, DragData}
 import github.com/tuntii/kilim/kilim/geom::{Rect}
-import github.com/tuntii/kilim/kilim/box::{Axis}
+import github.com/tuntii/kilim/kilim/box::{Axis, Box}
 import github.com/tuntii/kilim/kilim/list_view::{ListRow}
 import github.com/tuntii/kilim/kilim/dropdown::{Dropdown}
 import github.com/tuntii/kilim/kilim/scroll::{Scroll}
@@ -30,11 +30,13 @@ import iytm/store::{Library, Playlist, Save}
 import iytm/lang::{I18n, LANGS, LANG_NAMES}
 import iytm/ui::*
 import iytm/style::{GECE_DARK, GECE_LIGHT}
-import iytm/sidebar::{Brand, ListeningCard, CardTexts, StatusRow}
+import iytm/sidebar::{Brand, ListeningCard, CardTexts, StatusChip}
 import iytm/listening::{local_hour}
 import iytm/shelf::{ShelfView, Shelf, ShelfCard}
 import iytm/identity::{region}
 import iytm/version::{VERSION}
+import iytm/now_screen::{NowScreen, line_at}
+import iytm/identity::{idle_ms}
 import iytm/covers::{panel_url}
 import iytm/smtc::{PLAYING, PAUSED, STOPPED}
 import iytm/stream::{unreachable?}
@@ -69,6 +71,11 @@ pub FADES = [0, 2, 4, 6, 8, 12]
 
 # The engine silent this long (milliseconds) is stuck.
 STUCK_MS = 3000
+# A song asked for counts as on its way this long (milliseconds), until the
+# engine has said how it stands with it.
+ASKED_MS = 400
+# How long each picture of the waiting icon shows (milliseconds).
+WAIT_STEP_MS = 250
 
 HOME_PAGE = "https://github.com/sdogruyol/iytm"
 
@@ -128,6 +135,7 @@ pub class App
   def art=(c : Iytm::Covers::Covers) : Nil
     @art = c
     @root.art = c
+    @now_screen.art = c
     @main_list.art = c
     @shelf_view.art = c
     @queue_list.art = c
@@ -237,6 +245,11 @@ pub class App
   getter lib : Library
   getter tr : I18n
   getter main_list : TrackList
+  getter shelf_view : ShelfView
+  getter vol : Bar
+  getter lyrics_btn : Btn
+  # Says what the microphone is for while the pointer is on it.
+  getter lyrics_hint : Hint = Hint.new
   getter main_scroll : Scroll
   getter queue_list : TrackList
   getter info : Text
@@ -244,8 +257,12 @@ pub class App
   getter pos_text : Text
   getter search_btn : Btn
 
+  pub def search_box : SearchBox
+    @search
+  end
+
   def initialize(@player : Player, @queries : Channel(Iytm::Search::Ask), @long_queries : Channel(Iytm::Search::Ask),
-                 @lib : Library, @music_dir : String, @offline : Bool = false)
+                 @typed_queries : Channel(Iytm::Search::Ask), @lib : Library, @music_dir : String, @offline : Bool = false)
     @tr = I18n.new(@lib.lang)
     @last_query = ""
     @shown_error = ""
@@ -259,7 +276,7 @@ pub class App
     @last_status = Status.new(true, volume: @lib.volume.to_f64)
 
     # --- sidebar ---
-    @brand = Brand.new("iytm")
+    @brand = Brand.new("iytm", VERSION)
     @listen_card = ListeningCard.new
     @nav_home = Btn.new("", Look::Nav, -> { show(View::Home) }, icon: "home")
     @nav_search = Btn.new("", Look::Nav, -> { show(View::Search) }, icon: "search")
@@ -267,12 +284,21 @@ pub class App
     @nav_liked = DropBtn.new("", Look::Nav, -> { show(View::Liked) }, icon: "heart")
     @nav_liked.drop_kind = "song"
     @nav_liked.on_drop = ->(d : DragData) { like_dragged(d); nil }
+    @nav_now = Btn.new("", Look::Nav, -> { nav_big }, icon: "disc")
     @nav_history = Btn.new("", Look::Nav, -> { show(View::History) }, icon: "history")
     @nav_settings = Btn.new("", Look::Icon, -> { show(View::Settings) }, icon: "sliders")
     # Settings: a row each, its name and a line on it at the left, the
     # control at the right, as wide as the others.
     @norm_label = Text.new("", Ink::Fg, Kilim.fill)
     @norm_desc = Text.new("", Ink::Muted, Kilim.fill)
+    @big_label = Text.new("", Ink::Fg, Kilim.fill)
+    @big_desc = Text.new("", Ink::Muted, Kilim.fill)
+    @big_btn = Btn.new("", Look::Normal, -> { toggle_big }, Kilim.fixed(CONTROL_W))
+    @big_btn.set_active(@lib.big)
+    @hints_label = Text.new("", Ink::Fg, Kilim.fill)
+    @hints_desc = Text.new("", Ink::Muted, Kilim.fill)
+    @hints_btn = Btn.new("", Look::Normal, -> { toggle_hints }, Kilim.fixed(CONTROL_W))
+    @hints_btn.set_active(@lib.suggest)
     @norm_btn = Btn.new("", Look::Normal, -> { toggle_normalize }, Kilim.fixed(CONTROL_W))
     @norm_btn.set_active(@lib.normalize)
     @fade_label = Text.new("", Ink::Fg, Kilim.fill)
@@ -312,11 +338,8 @@ pub class App
     @lang_desc = Text.new("", Ink::Muted, Kilim.fill)
     @pl_label = Text.new("", Ink::Muted, Kilim.fill)
     @pl_label.add_class("caps")
-    @status_label = Text.new("", Ink::Muted)
-    @status_label.add_class("caps")
-    @net_row = StatusRow.new
-    @dev_row = StatusRow.new
-    @version_text = Text.new("iytm #{VERSION}", Ink::Muted, Kilim.fill)
+    @net_chip = StatusChip.new("globe")
+    @dev_chip = StatusChip.new("volume")
     @pl_new = Btn.new("", Look::Icon, -> { new_playlist([] of Track) }, icon: "plus")
     @pl_nav = Kilim.column([] of Widget, spacing: 2_f32)
     @pl_btns = [] of DropBtn
@@ -336,7 +359,9 @@ pub class App
       gap(16), @set_look,
       setting(@theme_label, @theme_desc, @theme_holder),
       setting(@island_label, @island_desc, @island_holder),
+      setting(@big_label, @big_desc, @big_btn),
       setting(@lang_label, @lang_desc, lang_holder),
+      setting(@hints_label, @hints_desc, @hints_btn),
       gap(16), @set_files,
       setting(@lib_file_label, @lib_file_desc, @lib_file_btn),
       setting(@backup_label, @backup_desc, @backup_btn),
@@ -347,39 +372,40 @@ pub class App
       setting(@about_text, @about_desc, @about_btn),
     ] of Widget, padding: 6_f32, spacing: 10_f32)
     @settings_scroll = Kilim.scroll(@settings)
-    # The sidebar: the logo, the week's listening, where to go, the
-    # playlists, how YouTube Music and the audio device stand, and Settings.
+    # The sidebar: the logo and version with Settings at its right, where to
+    # go, the playlists, how YouTube Music and the audio device stand, and the
+    # week's listening.
     side_items = [
-      @brand, gap(6),
-      Kilim.column([@listen_card] of Widget, padding: 12_f32, classes: "card"), gap(6),
-      @nav_home, @nav_search, @nav_liked, @nav_history, gap(6),
+      Kilim.row([@brand, fill_gap, @nav_settings] of Widget), gap(6),
+      @nav_home, @nav_now, @nav_search, @nav_liked, @nav_history, gap(6),
       Kilim.row([@pl_label, @pl_new] of Widget),
       # Whole playlist rows only: a nav row is 34 high, 2 apart.
       RowScroll.new(@pl_nav, 36_f32, 2_f32),
-      Rule.new, @status_label, @net_row, @dev_row, gap(4),
-      Kilim.row([@version_text, @nav_settings] of Widget),
+      Kilim.row([@net_chip, @dev_chip] of Widget, spacing: 6_f32), gap(4),
+      Kilim.column([@listen_card] of Widget, padding: 12_f32, classes: "card"),
     ] of Widget
     sidebar = Kilim.column(side_items, padding: 12_f32, spacing: 2_f32, sizing: Kilim.fixed(228_f32), classes: "panel")
 
-    # --- the middle: search, the list in view, what to do with a song ---
+    # --- the search, and the middle: the list in view, what to do with a song ---
     @search = SearchBox.new("", on_change: ->(s : String) { suggest(s) }, on_submit: ->(s : String) { search(s) })
     @search.clearable = true
     @search.on_click = -> { suggest(@search.text) }
     @search.on_clear = -> { hide_suggestions }
     @search.sizing = Kilim.fill
-    @search_btn = Btn.new("", Look::Primary, -> { search(@search.text) })
+    @search_btn = Btn.new("", Look::Primary, -> { search(@search.text) }, Kilim.fixed(104_f32))
+    @search_btn.add_class("tall")
     @heading = Text.new("", Ink::Fg)
     @heading.font = Font.new(TITLE_SIZE, true)
     @sub = Text.new("", Ink::Muted, Kilim.fill)
     @head_cover = Cover.new(96_f32)
     @head_col = Kilim.column([] of Widget, spacing: 4_f32, sizing: Kilim.fill)
     @header = Kilim.row([] of Widget, spacing: 14_f32)
-    @shuffle_btn = Btn.new("", Look::Normal, -> { play_shuffled })
+    @shuffle_btn = Btn.new("", Look::Normal, -> { play_shuffled }, icon: "shuffle")
     @copy_lyrics_btn = Btn.new("", Look::Normal, -> { copy_lyrics })
     @albums_btn = Btn.new("", Look::Normal, -> { releases_menu(false) })
     @singles_btn = Btn.new("", Look::Normal, -> { releases_menu(true) })
     @to_artist_btn = Btn.new("", Look::Normal, -> { open_page(View::Artist, @page_artist_id, @page_artist) })
-    @refresh_home_btn = Btn.new("", Look::Normal, -> { load_home })
+    @refresh_home_btn = Btn.new("", Look::Normal, -> { load_home }, icon: "refresh")
     @save_list_btn = Btn.new("", Look::Normal, -> { save_list })
     # Songs, artists, albums or playlists: what the search is for.
     @kind_btns = Iytm::Search::KINDS.map do |k|
@@ -417,7 +443,6 @@ pub class App
     @body = Kilim.column([@main_scroll] of Widget, sizing: Kilim.fill)
     # Its top fades from the playing song's colour (update_tone).
     @main_panel = FadePanel.new(Axis::Column, [
-      Kilim.row([@search, @search_btn] of Widget, spacing: 8_f32),
       @kinds_holder,
       @header,
       @body,
@@ -439,13 +464,12 @@ pub class App
     @queue_list.on_activate = ->(i : Int32) { play_queued(i); nil }
     @queue_list.on_context = ->(i : Int32, x : Float32, y : Float32) { queue_menu(i, x, y); nil }
     @queue_list.on_select = ->(i : Int32) { update_queue_buttons; nil }
-    @autoplay_btn = Btn.new("", Look::Flat, -> { toggle_autoplay })
+    @autoplay_btn = Btn.new("", Look::Normal, -> { toggle_autoplay }, Kilim.fill)
     @autoplay_btn.set_active(@lib.autoplay)
-    @autoplay_hint = Text.new("", Ink::Muted, Kilim.fill)
-    @q_play = Btn.new("", Look::Normal, -> { play_queued_selected })
-    @q_remove = Btn.new("", Look::Normal, -> { remove_queued })
+    @q_play = Btn.new("", Look::Normal, -> { play_queued_selected }, Kilim.fill(0.9_f32))
+    @q_remove = Btn.new("", Look::Normal, -> { remove_queued }, Kilim.fill(1.4_f32))
     @q_shuffle = Btn.new("", Look::Normal, -> { shuffle_queue }, icon: "shuffle")
-    @q_clear = Btn.new("", Look::Flat, -> { clear_queue })
+    @q_clear = Btn.new("", Look::Normal, -> { clear_queue }, Kilim.fill(1.3_f32))
     # The song playing, larger, over the queue.
     @q_cover = Cover.new(64_f32)
     @q_now_label = Text.new("", Ink::Muted)
@@ -460,7 +484,7 @@ pub class App
       Kilim.row([@queue_title, @queue_count, @q_to_pl] of Widget, spacing: 8_f32),
       @q_now_card,
       Kilim.scroll(@queue_list),
-      Kilim.row([@autoplay_btn, @autoplay_hint] of Widget, spacing: 6_f32),
+      Kilim.row([@autoplay_btn] of Widget),
       Kilim.row([@q_play, @q_remove, @q_shuffle, @q_clear] of Widget, spacing: 6_f32),
     ] of Widget
     queue_panel = Kilim.column(queue_items, padding: 14_f32, spacing: 10_f32, sizing: Kilim.fixed(290_f32), classes: "panel")
@@ -469,21 +493,23 @@ pub class App
     @now_cover = Cover.new(56_f32)
     @now_title = Text.new("", Ink::Fg, Kilim.fill)
     @now_title.bold = true
-    @add_now = Btn.new("", Look::Icon, -> { add_menu_for_current }, icon: "plus")
+    @add_now = Btn.new("", Look::Bar, -> { add_menu_for_current }, icon: "plus")
     @now_detail = Text.new("", Ink::Muted, Kilim.fill)
-    @like_now = Btn.new("", Look::Icon, -> { like_current }, icon: "heart")
-    @prev_btn = Btn.new("", Look::Icon, -> { previous }, icon: "prev")
+    @like_now = Btn.new("", Look::Bar, -> { like_current }, icon: "heart")
+    @prev_btn = Btn.new("", Look::Bar, -> { previous }, icon: "prev")
     @pp_btn = Btn.new("", Look::Play, -> { toggle_pause }, icon: "play")
-    @fwd_btn = Btn.new("", Look::Icon, -> { following }, icon: "next")
-    @repeat_btn = Btn.new("", Look::Icon, -> { cycle_repeat }, icon: "repeat")
-    @lyrics_btn = Btn.new("", Look::Icon, -> { toggle_lyrics }, icon: "lyrics")
-    @shuffle_now = Btn.new("", Look::Icon, -> { shuffle_queue }, icon: "shuffle")
-    @mute_btn = Btn.new("", Look::Icon, -> { toggle_mute }, icon: "volume")
+    @fwd_btn = Btn.new("", Look::Bar, -> { following }, icon: "next")
+    @repeat_btn = Btn.new("", Look::Bar, -> { cycle_repeat }, icon: "repeat")
+    @lyrics_btn = Btn.new("", Look::Bar, -> { toggle_lyrics }, icon: "lyrics")
+    @lyrics_btn.on_hover = ->(on : Bool) { hint_lyrics(on); nil }
+    @shuffle_now = Btn.new("", Look::Bar, -> { shuffle_queue }, icon: "shuffle")
+    @mute_btn = Btn.new("", Look::Bar, -> { toggle_mute }, icon: "volume")
     @pos_text = Clock.new("0:00", Ink::Muted, Kilim.fixed(44_f32))
     @seek = Bar.new(->(f : Float64) { seek_fraction(f); nil })
     @seek.on_preview = ->(f : Float64) { preview_seek(f); nil }
     @dur_text = Clock.new("0:00", Ink::Muted, Kilim.fixed(44_f32))
     @vol = Bar.new(->(f : Float64) { set_volume(f); nil }, Kilim.fixed(112_f32))
+    @vol.on_preview = ->(f : Float64) { preview_volume(f); nil }
     @vol.step = 0.05
     now_col = Kilim.column([@now_title, @now_detail] of Widget, spacing: 2_f32, sizing: Kilim.fill)
     # Three parts: the song at the left, the transport over the position in
@@ -493,13 +519,23 @@ pub class App
     transport = Kilim.row([fill_gap, @shuffle_now, @prev_btn, @pp_btn, @fwd_btn, @repeat_btn, fill_gap] of Widget, spacing: 10_f32)
     timeline = Kilim.row([@pos_text, @seek, @dur_text] of Widget, spacing: 6_f32)
     middle = Kilim.column([transport, timeline] of Widget, spacing: 2_f32, sizing: Kilim.fill(1.5_f32))
-    right = Kilim.row([fill_gap, @lyrics_btn, @mute_btn, @vol] of Widget, spacing: 4_f32, sizing: Kilim.fill)
+    right = Kilim.row([@lyrics_hint, @lyrics_btn, @mute_btn, @vol] of Widget, spacing: 4_f32, sizing: Kilim.fill)
     controls = Kilim.row([left, gap(16), middle, gap(16), right] of Widget, spacing: 0_f32)
     bar_items = [controls] of Widget
     player_bar = Kilim.column(bar_items, padding: 12_f32, spacing: 6_f32, classes: "panel")
 
-    body = Kilim.row([sidebar, main, queue_panel] of Widget, spacing: 8_f32, sizing: Kilim.fill)
+    # The search is for everything, whatever is in view, so it has a bar of its
+    # own over the list, as wide as it.
+    search_bar = Kilim.row([@search, @search_btn] of Widget, padding: 10_f32, spacing: 8_f32, classes: "panel")
+    middle = Kilim.column([search_bar, main] of Widget, spacing: 8_f32, sizing: Kilim.fill)
+    body = Kilim.row([sidebar, middle, queue_panel] of Widget, spacing: 8_f32, sizing: Kilim.fill)
+    @middle = middle
+    @search_bar = search_bar
+    @now_screen = NowScreen.new
     @root = Root.new(Axis::Column, [body, player_bar] of Widget, 8_f32, 8_f32)
+    @now_cover.on_click = -> { big? ? close_big : open_big }
+    @now_screen.on_close = -> { close_big }
+    @now_screen.on_action = -> { toggle_lyrics }
 
     rebuild_playlists
     apply_texts
@@ -582,17 +618,140 @@ pub class App
   def island_lyric(t : Track, s : Status) : String
     return "" if @lib.island == ISLAND_OFF
     if l = @lyrics_cache[t.id]?
-      return "" unless l.timed?
-      ms = (s.position || 0.0) * 1000
-      ms += (Time.monotonic - @status_at).total_milliseconds unless s.paused || s.buffering
-      return lyric_at(l.lines, ms.to_i)
+      return l.timed? ? lyric_at(l.lines, sung_ms(s)) : ""
     end
-    unless !i_wanted? || @offline || @island_asked == t.id || @lyrics_asked == t.id || @lyrics_none.includes?(t.id)
-      @island_asked = t.id
-      @lyrics_asked = t.id
-      send_ask(ask("", "", 0, lyrics: t.id))
-    end
+    ask_lyrics(t) if i_wanted?
     ""
+  end
+
+  # Where the song is by now, in milliseconds.
+  def sung_ms(s : Status) : Int32
+    ms = (s.position || 0.0) * 1000
+    ms += (Time.monotonic - @status_at).total_milliseconds unless s.paused || s.buffering
+    ms.to_i
+  end
+
+  # Asks for a song's lyrics once, in the background.
+  def ask_lyrics(t : Track) : Nil
+    return if @offline || @island_asked == t.id || @lyrics_asked == t.id || @lyrics_none.includes?(t.id)
+    @island_asked = t.id
+    @lyrics_asked = t.id
+    send_ask(ask("", "", 0, lyrics: t.id))
+    nil
+  end
+
+  # --- the playing song in place of the list ---------------------------------
+
+  # Untouched this long while a song plays, iytm shows it large.
+  ALONE_MS = 20_000
+  @big = false
+  @middle : Box
+  @search_bar : Widget
+  @touched_at : Time::Span = Time.monotonic
+
+  def big? : Bool
+    @big
+  end
+
+  def open_big : Nil
+    return if @big || current_track.nil?
+    @big = true
+    hide_suggestions
+    show_big(@last_status)
+    @middle.clear
+    @middle.add(@search_bar)
+    @middle.add(@now_screen)
+    # For Escape, but not out of a search being typed.
+    if (u = @ui) && !@search.focused
+      u.focus(@now_screen)
+    end
+    mark_nav
+    lyrics_clock
+    nil
+  end
+
+  # The sidebar's way to it.
+  def nav_big : Nil
+    current_track.nil? ? say(@tr.t("big.nothing")) : open_big
+    nil
+  end
+
+  def close_big : Nil
+    @touched_at = Time.monotonic
+    return unless @big
+    @big = false
+    @middle.clear
+    @middle.add(@search_bar)
+    @middle.add(@main_panel)
+    mark_nav
+    lyrics_clock
+    nil
+  end
+
+  def show_big(s : Status) : Nil
+    return unless @big
+    t = current_track
+    if t.nil?
+      close_big
+      return
+    end
+    l = @lyrics_cache[t.id]?
+    ask_lyrics(t) if l.nil?
+    lines = l && l.timed? ? l.lines : [] of Iytm::Lyrics::Line
+    note = if l
+             "big.untimed"
+           elsif @lyrics_asked == t.id
+             "lyrics.loading"
+           elsif @lyrics_none.includes?(t.id)
+             "lyrics.none"
+           end
+    smooth = (u = @ui) ? u.animations : false
+    @now_screen.set(t.title, t.artist, tile_letter(t.title), t.thumb, lines, line_at(lines, sung_ms(s)),
+      note && lines.empty? ? @tr.t(note) : "", l && lines.empty? ? @tr.t("lyrics.open") : "", smooth)
+    lyrics_clock
+    slide_lyrics
+    nil
+  end
+
+  @slide_timer : Int32? = nil
+
+  # Moves the lyrics to the line being sung, on a timer that runs only while
+  # they move.
+  def slide_lyrics : Nil
+    w = @window
+    return if w.nil? || !@slide_timer.nil? || !@now_screen.moving?
+    @slide_timer = w.every(33) do
+      @now_screen.move
+      if !@now_screen.moving? && (id = @slide_timer)
+        w.cancel_timer(id)
+        @slide_timer = nil
+      end
+      nil
+    end
+    nil
+  end
+
+  # Opens it once iytm was left alone: untouched, or behind another window,
+  # with a song playing and nothing open that waits for an answer. Settings
+  # and the lyrics are left as they are.
+  def watch_alone(s : Status) : Nil
+    now = Time.monotonic
+    front = (i = @island) ? i.main_front? : true
+    @touched_at = now if s.paused || s.idle || (front && idle_ms < 500)
+    return if @big || !@lib.big || @hidden || @view == View::Settings || @view == View::Lyrics
+    u = @ui
+    return if u.nil? || u.modal || u.overlay
+    open_big if (now - @touched_at).total_milliseconds >= ALONE_MS
+    nil
+  end
+
+  def toggle_big : Nil
+    @lib.big = !@lib.big
+    @big_btn.set_active(@lib.big)
+    @big_btn.text = @tr.t(@lib.big ? "norm.on" : "norm.off")
+    @dirty = true
+    say(@tr.t(@lib.big ? "info.big_on" : "info.big_off"))
+    nil
   end
 
   # A button on the island.
@@ -672,7 +831,8 @@ pub class App
   def apply_texts : Nil
     @nav_search.text = @tr.t("nav.search")
     @nav_home.text = @tr.t("nav.home")
-    @refresh_home_btn.text = "↻  " + @tr.t("home.refresh")
+    @nav_now.text = @tr.t("queue.now")
+    @refresh_home_btn.text = @tr.t("home.refresh")
     @save_list_btn.text = "+  " + @tr.t("list.save")
     @kind_btns.each_with_index { |b, i| b.text = @tr.t("kind.#{Iytm::Search::KINDS[i]}") }
     @nav_liked.text = @tr.t("nav.liked")
@@ -684,6 +844,12 @@ pub class App
     @island_label.text = @tr.t("island.label")
     @island_desc.text = @tr.t("island.desc")
     @norm_btn.text = norm_text
+    @big_label.text = @tr.t("big.label")
+    @big_desc.text = @tr.t("big.desc")
+    @big_btn.text = @tr.t(@lib.big ? "norm.on" : "norm.off")
+    @hints_label.text = @tr.t("hints.label")
+    @hints_desc.text = @tr.t("hints.desc")
+    @hints_btn.text = @tr.t(@lib.suggest ? "norm.on" : "norm.off")
     @set_playback.text = @tr.t("set.playback")
     @set_look.text = @tr.t("set.look")
     @set_files.text = @tr.t("set.files")
@@ -706,11 +872,10 @@ pub class App
     @key_rows.clear
     KEYS.each { |k| @key_rows.add(key_row(k)) }
     @pl_label.text = @tr.t("nav.playlists")
-    @status_label.text = @tr.t("side.status")
     @listen_card.texts = CardTexts.new(@tr.t("side.listening"), @tr.t("side.idle"), @tr.t("side.week"), @tr.t("side.min"),
       @tr.t("side.low"), @tr.t("side.high"), @tr.t("side.days"))
     update_side
-    @shuffle_btn.text = "⤮  " + @tr.t("pl.shuffle")
+    @shuffle_btn.text = @tr.t("pl.shuffle")
     @copy_lyrics_btn.text = "⧉  " + @tr.t("lyrics.copy")
     @albums_btn.text = @tr.t("artist.albums") + "  ▾"
     @singles_btn.text = @tr.t("artist.singles") + "  ▾"
@@ -732,7 +897,6 @@ pub class App
     @queue_title.text = @tr.t("queue.heading")
     @q_now_label.text = @tr.t("queue.now")
     @autoplay_btn.text = @tr.t("queue.autoplay")
-    @autoplay_hint.text = @tr.t("queue.autoplay_hint")
     @queue_list.empty_text = @tr.t("queue.empty")
     @q_play.text = @tr.t("queue.play")
     @q_remove.text = @tr.t("queue.remove")
@@ -832,18 +996,14 @@ pub class App
   # --- views ----------------------------------------------------------------
 
   def show(v : View) : Nil
+    close_big
     @view = v
     @pl = -1 unless v == View::Playlist
-    @nav_search.set_active(v == View::Search)
-    @nav_home.set_active(v == View::Home)
+    mark_nav
     @kinds_holder.clear
     @kinds_holder.add(@kind_row) if v == View::Search
     load_home if v == View::Home && @home_shelves.empty? && !@home_loading
-    @nav_liked.set_active(v == View::Liked)
-    @nav_history.set_active(v == View::History)
-    @nav_settings.set_active(v == View::Settings)
-    @lyrics_btn.set_active(v == View::Lyrics)
-    @pl_btns.each_with_index { |b, i| b.set_active(v == View::Playlist && i == @pl) }
+    word_hint
     # Search has a plain line over its list; the collections a tile, their
     # name and count, and Shuffle.
     @head_col.clear
@@ -904,6 +1064,11 @@ pub class App
 
   # The player bar's Lyrics button: the playing song's lyrics, or back.
   def toggle_lyrics : Nil
+    # They are under the playing song already.
+    if @big && @view == View::Lyrics
+      close_big
+      return
+    end
     if @view == View::Lyrics
       back = @before_lyrics
       if back == View::Playlist && @before_pl >= 0 && @before_pl < @lib.playlists.size
@@ -920,13 +1085,65 @@ pub class App
     nil
   end
 
-  # The line under the title in Lyrics: where they come from, and that a
-  # line can be clicked when they are synced.
+  # Lights the way to what is in the middle: the playing song, or the view.
+  def mark_nav : Nil
+    v = @view
+    on = !@big
+    @nav_now.set_active(@big)
+    @nav_home.set_active(on && v == View::Home)
+    @nav_search.set_active(on && v == View::Search)
+    @nav_liked.set_active(on && v == View::Liked)
+    @nav_history.set_active(on && v == View::History)
+    @nav_settings.set_active(on && v == View::Settings)
+    @lyrics_btn.set_active(on && v == View::Lyrics)
+    @pl_btns.each_with_index { |b, i| b.set_active(on && v == View::Playlist && i == @pl) }
+    nil
+  end
+
+  # How long the microphone's hint takes to slide out (milliseconds).
+  HINT_MS = 160.0
+  @hint_on = false
+  @hint_at : Time::Span = Time.monotonic
+  @hint_timer : Int32? = nil
+
+  def word_hint : Nil
+    @lyrics_hint.text = @tr.t(@view == View::Lyrics ? "lyrics.close" : "lyrics.open")
+    @lyrics_hint.short = @tr.t("lyrics.heading")
+    nil
+  end
+
+  # The pointer came to the microphone, or left it: the hint slides out or
+  # back, on a timer that runs only while it moves.
+  def hint_lyrics(on : Bool) : Nil
+    @hint_on = on
+    w = @window
+    return if w.nil? || !@hint_timer.nil?
+    word_hint
+    @hint_at = Time.monotonic
+    @hint_timer = w.every(16) { move_hint(w); nil }
+    nil
+  end
+
+  def move_hint(w : Kilim::Window::Window) : Nil
+    now = Time.monotonic
+    by = (now - @hint_at).total_milliseconds / HINT_MS
+    @hint_at = now
+    h = @lyrics_hint
+    h.slid = h.slid + (@hint_on ? by : -by)
+    return if h.slid != (@hint_on ? 1.0 : 0.0)
+    if t = @hint_timer
+      w.cancel_timer(t)
+    end
+    @hint_timer = nil
+  end
+
+  # The line under the title in Lyrics: where they come from, and whether a
+  # line can be clicked, which takes synced ones.
   def lyrics_line : String
     parts = [@tr.t("lyrics.heading")]
     if (t = current_track) && (l = @lyrics_cache[t.id]?)
       parts << @tr.t("lyrics.source", l.source) unless l.source.empty?
-      parts << @tr.t("lyrics.synced") if l.timed?
+      parts << @tr.t(l.timed? ? "lyrics.synced" : "lyrics.unsynced")
     end
     parts.join("   ·   ")
   end
@@ -990,7 +1207,7 @@ pub class App
   def lyrics_clock : Nil
     w = @window
     return if w.nil?
-    on = !@hidden && @view == View::Lyrics && @lyrics_view.timed?
+    on = !@hidden && (@big ? @now_screen.timed? : @view == View::Lyrics && @lyrics_view.timed?)
     if id = @lyrics_timer
       unless on
         w.cancel_timer(id)
@@ -1005,6 +1222,10 @@ pub class App
   # Every 100 ms: where the song is, moved on from the last status by the
   # time since, so the sung line changes on time.
   def lyrics_tick : Nil
+    if @big
+      show_big(@last_status)
+      return
+    end
     return unless @view == View::Lyrics && @lyrics_view.timed?
     s = @last_status
     pos = s.position
@@ -1137,17 +1358,17 @@ pub class App
       @play_btn.text = @tr.t("act.play_all")
       # A playlist shows its first song's cover.
       first = p.tracks.first?
-      @head_cover.set(tile_letter(p.name), first ? first.thumb : "")
+      first ? @head_cover.set(tile_letter(p.name), first.thumb) : @head_cover.set("", icon: "list")
     elsif @view == View::Liked
       @heading.text = @tr.t("liked.heading")
       @sub.text = @tr.songs(tracks.size)
       @main_list.empty_text = @tr.t("liked.empty")
       @play_btn.text = @tr.t("act.play_all")
-      @head_cover.set("♥")
+      @head_cover.set("", icon: "heart-fill")
     elsif @view == View::Settings
       @heading.text = @tr.t("nav.settings")
       @sub.text = "iytm #{VERSION}"
-      @head_cover.set("⚙")
+      @head_cover.set("", icon: "sliders")
     elsif @view == View::Lyrics
       t = current_track
       @heading.text = t ? t.title : @tr.t("lyrics.heading")
@@ -1188,7 +1409,7 @@ pub class App
       @sub.text = @tr.songs(tracks.size)
       @main_list.empty_text = @tr.t("history.empty")
       @play_btn.text = @tr.t("act.play_all")
-      @head_cover.set("↺")
+      @head_cover.set("", icon: "history")
     else
       @heading.text = @tr.t("search.heading")
       @sub.text = if @searching
@@ -1254,7 +1475,7 @@ pub class App
                   end
       @main_list.empty_text = @home_loading ? @tr.t("page.loading") : @home_error
       @refresh_home_btn.enabled = !@home_loading
-      @head_cover.set("⌂")
+      @head_cover.set("", icon: "home")
     else
       @heading.text = @tr.t("search.heading")
       @sub.text = if @searching
@@ -1297,10 +1518,15 @@ pub class App
     out_
   end
 
-  # Opens what a card stands for; a song on it plays.
+  # Opens what a card stands for; a song on it plays, and the playing one
+  # is paused or goes on.
   def open_card(c : Iytm::Search::Card) : Nil
     if t = c.track
-      play_now(t)
+      if t.id != playing_id
+        play_now(t)
+      elsif !waiting?
+        toggle_pause
+      end
       return
     end
     case c.kind
@@ -1381,8 +1607,8 @@ pub class App
   # country.
   def ask(query : String, token : String, gen : Int32, list : String = "", radio : String = "", lyrics : String = "",
           page : String = "", song : String = "", kind : String = "", home : Bool = false, visitor : String = "",
-          mix : String = "") : Iytm::Search::Ask
-    Iytm::Search::Ask.new(query, token, gen, list, radio, lyrics, page, song, kind, home, visitor, mix,
+          mix : String = "", typed : String = "") : Iytm::Search::Ask
+    Iytm::Search::Ask.new(query, token, gen, list, radio, lyrics, page, song, kind, home, visitor, mix, typed,
       hl: @lib.lang == "tr" ? "tr" : "en", gl: @gl)
   end
 
@@ -1531,6 +1757,8 @@ pub class App
       import_list(id)
       return
     end
+    # Suggestions still on their way are for a search no longer typed.
+    @typed = ""
     hide_suggestions
     return if q.empty?
     # A new search while one runs takes its place: the worker answers the
@@ -1543,6 +1771,7 @@ pub class App
     @gen += 1
     @more_token = ""
     @loading_more = false
+    close_big
     show(View::Search) unless @view == View::Search
     refresh_main
     @cards = [] of Iytm::Search::Card
@@ -1554,6 +1783,10 @@ pub class App
   # further one. One for a search since replaced is dropped.
   def show_results(a : Iytm::Search::Answer) : Nil
     @net_ok = !a.body.starts_with?(Iytm::Search::ERROR_MARK + "search_net")
+    unless a.typed.empty?
+      hints_answer(a)
+      return
+    end
     if a.home
       home_answer(a)
       return
@@ -1668,15 +1901,82 @@ pub class App
     nil
   end
 
-  # Earlier searches under the search box: the ones with *text* in them, or
-  # the latest while it is empty. Picking one searches for it again.
+  # How long the search box rests between two asks for suggestions
+  # (milliseconds), and the letters it takes to ask.
+  HINT_EVERY_MS = 150
+  HINT_FROM = 2
+  # The rows under the search box: earlier searches, and with suggestions.
+  ROWS = 8
+  EARLIER = 3
+  # What is in the search box, for the suggestions; "" once it was searched for.
+  @typed = ""
+  # What YouTube Music suggested last, and for what.
+  getter hints : Array(String) = [] of String
+  getter hints_of : String = ""
+  # An ask for suggestions is due, or on its way: one at a time.
+  @hints_due = false
+
+  # The search box was typed in or clicked: earlier searches come under it at
+  # once, and YouTube Music's suggestions, when they are on, a moment later.
   def suggest(text : String) : Nil
+    @typed = text.strip
+    show_suggestions
+    ask_hints
+    nil
+  end
+
+  def ask_hints : Nil
+    w = @window
+    return if w.nil? || @hints_due || !hints_wanted?
+    @hints_due = true
+    w.after(HINT_EVERY_MS) do
+      # What is there by now, not what was there when this was set.
+      if hints_wanted?
+        @typed_queries.send(ask("", "", 0, typed: @typed))
+      else
+        @hints_due = false
+      end
+      nil
+    end
+    nil
+  end
+
+  def hints_wanted? : Bool
+    @lib.suggest && !@offline && @typed.size >= HINT_FROM && @typed != @hints_of && !@typed.includes?("://")
+  end
+
+  # A failure is not said: the search itself will say it.
+  def hints_answer(a : Iytm::Search::Answer) : Nil
+    @hints_due = false
+    return unless @lib.suggest
+    @hints_of = a.typed
+    @hints = a.body.starts_with?(Iytm::Search::ERROR_MARK) ? [] of String : Iytm::Search.parse_typed(a.body)
+    return if @typed.empty?
+    show_suggestions if @search.focused
+    # More was typed meanwhile.
+    ask_hints
+    nil
+  end
+
+  # Under the search box: earlier searches with what is typed in them, or the
+  # latest while it is empty, then the suggestions that still go with it.
+  # Picking one searches for it.
+  def show_suggestions : Nil
     u = @ui
     return if u.nil?
-    q = text.strip.downcase
+    q = @typed.downcase
     hits = @lib.searches.select { |s| q.empty? || (s.downcase.includes?(q) && s.downcase != q) }
-    hits = hits[0, Math.min(hits.size, 8)]
-    if hits.empty?
+    more = [] of String
+    if @lib.suggest && @typed.size >= HINT_FROM
+      hits = hits[0, Math.min(hits.size, EARLIER)]
+      earlier = hits.map(&.downcase)
+      # Until those for what is typed now come, the last ones it still begins.
+      now = @typed == @hints_of
+      more = @hints.select { |s| s.downcase != q && !earlier.includes?(s.downcase) && (now || s.downcase.starts_with?(q)) }
+      more = more[0, Math.min(more.size, ROWS - hits.size)]
+    end
+    hits = hits[0, Math.min(hits.size, ROWS)]
+    if hits.empty? && more.empty?
       hide_suggestions
       return
     end
@@ -1687,10 +1987,18 @@ pub class App
         search(h)
       end
     end
-    m.item(@tr.t("search.forget"), muted: true) do
-      @lib.clear_searches
-      @dirty = true
-      say(@tr.t("info.searches_forgotten"))
+    more.each do |h|
+      m.item("⌕   #{h}") do
+        @search.text = h
+        search(h)
+      end
+    end
+    unless hits.empty?
+      m.item(@tr.t("search.forget"), muted: true) do
+        @lib.clear_searches
+        @dirty = true
+        say(@tr.t("info.searches_forgotten"))
+      end
     end
     m.owner = @search
     u.show_overlay(m, @search.bounds)
@@ -2076,11 +2384,13 @@ pub class App
     @pl_nav.clear
     @pl_btns = [] of DropBtn
     @lib.playlists.each_with_index do |p, i|
-      b = DropBtn.new(p.name, Look::Nav, -> { show_playlist(i); nil })
-      first = p.tracks.first?
-      b.tile = {tile_letter(p.name), first ? first.thumb : ""}
-      b.art = @art
-      b.badge = p.tracks.size.to_s
+      # Its first song's cover; an empty one looks like the entries above it.
+      b = DropBtn.new(p.name, Look::Nav, -> { show_playlist(i); nil }, icon: "list")
+      if first = p.tracks.first?
+        b.tile = {tile_letter(p.name), first.thumb}
+        b.art = @art
+        b.badge = p.tracks.size.to_s
+      end
       b.drop_kind = "song"
       b.on_drop = ->(d : DragData) { add_dragged(d, i); nil }
       b.drag_out = DragData.new("playlist", [i.to_s], p.name)
@@ -2312,6 +2622,8 @@ pub class App
     end
     tracks = view_tracks
     return if i < 0 || i >= tracks.size
+    # Asked for already: asking again would only start it over.
+    return if waiting? && tracks[i].id == playing_id
     if @view == View::Search
       play_now(tracks[i])
     else
@@ -2341,6 +2653,7 @@ pub class App
     return engine_lost unless @player.play_url(t.url, at)
     @queue.insert(at, t)
     @current = at
+    @asked_at = Time.monotonic
     queue_changed
     show_now(@last_status)
     nil
@@ -2353,6 +2666,7 @@ pub class App
     return engine_lost unless @player.load(tracks.map(&.url), i)
     @queue = tracks.dup
     @current = i
+    @asked_at = Time.monotonic
     queue_changed
     show_now(@last_status)
     nil
@@ -2466,6 +2780,17 @@ pub class App
     @player.normalize(@lib.normalize)
     @dirty = true
     say(@tr.t(@lib.normalize ? "info.norm_on" : "info.norm_off"))
+    nil
+  end
+
+  def toggle_hints : Nil
+    @lib.suggest = !@lib.suggest
+    @hints = [] of String
+    @hints_of = ""
+    @hints_btn.set_active(@lib.suggest)
+    @hints_btn.text = @tr.t(@lib.suggest ? "norm.on" : "norm.off")
+    @dirty = true
+    say(@tr.t(@lib.suggest ? "info.hints_on" : "info.hints_off"))
     nil
   end
 
@@ -2587,6 +2912,7 @@ pub class App
     @player.normalize(@lib.normalize)
     @player.crossfade(@lib.crossfade)
     @norm_btn.set_active(@lib.normalize)
+    @hints_btn.set_active(@lib.suggest)
     @autoplay_btn.set_active(@lib.autoplay)
     stop_radio unless @lib.autoplay || @radio_started
     apply_theme
@@ -2594,6 +2920,7 @@ pub class App
     # Home is made anew: what is still asked for was for the old one.
     @mixes = {} of String => String
     @home_loading = false
+    close_big
     @view = View::Settings
     set_lang(@lib.lang)
     show_island(@last_status)
@@ -2648,6 +2975,7 @@ pub class App
 
   def play_queued(i : Int32) : Nil
     return if i < 0 || i >= @queue.size
+    return if waiting? && i == @current
     engine_lost unless @player.play_index(i)
     look_soon
     nil
@@ -2731,6 +3059,31 @@ pub class App
 
   # --- transport ------------------------------------------------------------
 
+  # When a song was last asked for by the user.
+  @asked_at : Time::Span? = nil
+
+  # Whether a song was asked for a moment ago: the last status is then still
+  # of the one before.
+  def just_asked? : Bool
+    at = @asked_at
+    !at.nil? && (Time.monotonic - at).total_milliseconds < ASKED_MS
+  end
+
+  # Whether the song is on its way and will play by itself.
+  pub def waiting? : Bool
+    s = @last_status
+    just_asked? || (s.buffering && !s.idle && !s.paused)
+  end
+
+  # What a play button shows for the playing song: what it does, or, moving,
+  # that the song is on its way.
+  def now_icon : String
+    if waiting?
+      return "wait-#{Time.monotonic.total_milliseconds.to_i64 // WAIT_STEP_MS % 3}"
+    end
+    @last_status.idle || @last_status.paused ? "play" : "pause"
+  end
+
   def toggle_pause : Nil
     s = @last_status
     if s.idle && !@queue.empty?
@@ -2738,6 +3091,7 @@ pub class App
       play_queued(@current >= 0 ? @current : 0)
       return
     end
+    @asked_at = nil
     engine_lost unless @player.toggle_pause
     look_soon
     nil
@@ -2821,6 +3175,12 @@ pub class App
   def preview_seek(f : Float64) : Nil
     d = @last_status.duration
     @pos_text.text = clock(f * d) if d
+    nil
+  end
+
+  # The volume follows the bar while it is dragged, a percent at a time.
+  def preview_volume(f : Float64) : Nil
+    set_volume(f) if (f * 100).round.to_i != @lib.volume || @muted_at >= 0
     nil
   end
 
@@ -2924,7 +3284,7 @@ pub class App
       # On show for as long as the music waits.
       say(@tr.message(s.error), Ink::Error)
     end
-    if s.index != @current && !(s.index < 0 && s.buffering)
+    if s.index != @current && !(s.index < 0 && s.buffering) && !just_asked?
       @current = s.index
       refresh_queue
       refresh_main
@@ -2938,6 +3298,8 @@ pub class App
       update_actions
     end
     show_now(s) unless @hidden
+    show_big(s) unless @hidden
+    watch_alone(s)
     show_panel(s)
     show_island(s)
     count_listening(s)
@@ -3141,9 +3503,9 @@ pub class App
     @listen_card.update(@lib.listening, local_hour(Time.local), playing)
     @nav_liked.badge = @lib.liked.empty? ? "" : @lib.liked.size.to_s
     net = @net_ok
-    @net_row.set(@tr.t(net == false ? "side.ytm_off" : "side.ytm"), net == true)
+    @net_chip.set(@tr.t(net == false ? "side.ytm_off" : "side.ytm"), net)
     no_dev = s.error.starts_with?("no_device") || s.error == "device_lost" || @stuck_said
-    @dev_row.set(@tr.t(no_dev ? "side.no_audio" : "side.audio"), playing && !no_dev)
+    @dev_chip.set(@tr.t(no_dev ? "side.no_audio" : "side.audio"), no_dev ? false : playing ? true : nil)
     nil
   end
 
@@ -3152,7 +3514,9 @@ pub class App
   def show_now(s : Status) : Nil
     update_tone
     t = current_track
-    if t.nil? || s.idle
+    @shelf_view.now_icon = now_icon
+    asked = just_asked?
+    if t.nil? || (s.idle && !asked)
       @now_title.text = @queue.empty? ? @tr.t("player.idle") : @tr.t("player.ended")
       @now_detail.text = @queue.empty? ? @tr.t("player.idle_detail") : @tr.songs(@queue.size)
       @pp_btn.icon = "play"
@@ -3169,16 +3533,17 @@ pub class App
     @now_title.text = t.title
     @now_cover.set(tile_letter(t.title), t.thumb)
     detail = [t.artist, t.album].reject(&.empty?).join(" · ")
-    @now_detail.text = s.buffering ? "#{detail}   ·   #{@tr.t("player.loading")}" : detail
-    @pp_btn.icon = s.paused ? "play" : "pause"
+    @now_detail.text = s.buffering || asked ? "#{detail}   ·   #{@tr.t("player.loading")}" : detail
+    @pp_btn.icon = now_icon
     liked = @lib.liked?(t.id)
     @like_now.enabled = true
     @like_now.icon = liked ? "heart-fill" : "heart"
     @like_now.set_active(liked)
     @add_now.enabled = true
     @shuffle_now.enabled = @queue.size - @current > 2
-    pos = s.position || 0.0
-    dur = s.duration || t.duration.to_f64
+    # Not the place in the song before it.
+    pos = asked ? 0.0 : s.position || 0.0
+    dur = (asked ? nil : s.duration) || t.duration.to_f64
     @seek.enabled = dur > 0
     @seek.step = dur > 0 ? 5.0 / dur : 0.05
     unless @seek.dragging?
@@ -3256,6 +3621,7 @@ pub class App
   end
 
   def focus_search : Nil
+    close_big
     if u = @ui
       u.focus(@search)
     end

@@ -23,6 +23,8 @@ import iytm/lyrics
 pub ERROR_MARK = "!"
 
 ENDPOINT = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false"
+# What a search box may go on to, as it is typed in.
+SUGGEST = "https://music.youtube.com/youtubei/v1/music/get_search_suggestions?prettyPrint=false"
 pub BROWSE = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false"
 # The watch page's queue: a radio's songs come from here.
 pub NEXT = "https://music.youtube.com/youtubei/v1/next?prettyPrint=false"
@@ -67,6 +69,8 @@ pub struct Ask
   getter visitor : String
   # A mix for the home page: the radio of this song.
   getter mix : String
+  # What a search that starts with this may go on to.
+  getter typed : String
   # The language and the country YouTube Music answers for: names of
   # shelves and kinds, and what it suggests.
   getter hl : String
@@ -74,7 +78,7 @@ pub struct Ask
 
   def initialize(@query : String, @token : String, @gen : Int32, @list : String = "", @radio : String = "", @lyrics : String = "",
                  @page : String = "", @song : String = "", @kind : String = "", @home : Bool = false, @visitor : String = "",
-                 @mix : String = "", @hl : String = "tr", @gl : String = "TR")
+                 @mix : String = "", @typed : String = "", @hl : String = "tr", @gl : String = "TR")
   end
 
   pub def more? : Bool
@@ -95,9 +99,11 @@ pub struct Answer
   getter kind : String
   getter home : Bool
   getter mix : String
+  getter typed : String
 
   def initialize(@body : String, @more : Bool, @gen : Int32, @list : String = "", @radio : String = "", @lyrics : String = "",
-                 @page : String = "", @song : String = "", @kind : String = "", @home : Bool = false, @mix : String = "")
+                 @page : String = "", @song : String = "", @kind : String = "", @home : Bool = false, @mix : String = "",
+                 @typed : String = "")
   end
 end
 
@@ -116,10 +122,13 @@ pub def answer(ask : Ask, lines : Lines) : Answer
   got = attempt { answer_to(ask, lines) }
   return got if got.is_a?(Answer)
   Answer.new("#{ERROR_MARK}search_broken\t#{got.message}", ask.more?, ask.gen, ask.list, ask.radio, ask.lyrics,
-    ask.page, ask.song, ask.kind, ask.home || !ask.mix.empty?, ask.mix)
+    ask.page, ask.song, ask.kind, ask.home || !ask.mix.empty?, ask.mix, ask.typed)
 end
 
 def answer_to(ask : Ask, lines : Lines) : Answer
+  unless ask.typed.empty?
+    return Answer.new(fetch_typed(ask.typed, ask.hl, ask.gl, lines), false, ask.gen, typed: ask.typed)
+  end
   unless ask.mix.empty?
     return Answer.new(fetch_radio(ask.mix, ask.hl, ask.gl, lines), false, ask.gen, home: true, mix: ask.mix)
   end
@@ -235,6 +244,32 @@ pub def fetch(query : String, hl : String = "tr", gl : String = "TR", filter : S
   post(%({"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"#{CLIENT_VERSION}",) +
        %("hl":#{JSON.to_json(hl)},"gl":#{JSON.to_json(gl)}}},) +
        %("query":#{JSON.to_json(query)},"params":#{JSON.to_json(filter)}}), lines: lines)
+end
+
+# What YouTube Music suggests for a search that starts with *text*.
+pub def fetch_typed(text : String, hl : String = "tr", gl : String = "TR", lines : Lines? = nil) : String
+  post(%({"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"#{CLIENT_VERSION}",) +
+       %("hl":#{JSON.to_json(hl)},"gl":#{JSON.to_json(gl)}}},"input":#{JSON.to_json(text)}}), SUGGEST, lines: lines)
+end
+
+# The searches in what fetch_typed answered, best first; songs and artists
+# it may have among them are left out.
+pub def parse_typed(body : String) : Array(String)
+  found = [] of String
+  root = JSON.parse?(body)
+  return found if root.nil?
+  items(root["contents"]?).each do |c|
+    # A section, or a shelf in a list of them: it answers both.
+    rows = items(c.dig?("searchSuggestionsSectionRenderer", "contents"))
+    items(c.dig?("sectionListRenderer", "contents")).each do |s|
+      items(s.dig?("musicShelfRenderer", "contents")).each { |r| rows << r }
+    end
+    rows.each do |r|
+      q = str(r.dig?("searchSuggestionRenderer", "navigationEndpoint", "searchEndpoint", "query"))
+      found << q if q && !q.empty? && !found.includes?(q)
+    end
+  end
+  found
 end
 
 # YouTube Music's home page for a visitor who is not signed in, or with a

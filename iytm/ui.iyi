@@ -132,6 +132,8 @@ pub enum Look
   Nav
   # An icon alone in a circle.
   Icon
+  # The same, larger: the player bar's.
+  Bar
   # The player bar's round play button.
   Play
 end
@@ -143,6 +145,7 @@ pub def look_class(l : Look) : String
   in .flat?    then "flat"
   in .nav?     then "nav"
   in .icon?    then "icon"
+  in .bar?     then "bar"
   in .play?    then "play"
   end
 end
@@ -156,6 +159,8 @@ pub class Btn < Widget
   getter active : Bool = false
   getter enabled : Bool = true
   property on_click : (-> Nil)?
+  # Hears the pointer come (true) and go.
+  property on_hover : (Bool -> Nil)? = nil
   # Something at its right edge: a count (the sidebar's), drawn muted.
   getter badge : String = ""
   # A cover in place of the icon (a playlist in the sidebar): {letter, thumb}.
@@ -198,6 +203,14 @@ pub class Btn < Widget
     invalidate
   end
 
+  pub def hovered=(v : Bool) : Nil
+    return if v == hovered
+    super
+    if f = @on_hover
+      f.call(v)
+    end
+  end
+
   # Outlined in the accent colour: something dragged is over it.
   getter marked : Bool = false
 
@@ -219,18 +232,19 @@ pub class Btn < Widget
   end
 
   def icon_side : Float32
-    return 26_f32 if @tile
-    @look.play? ? 22_f32 : 18_f32
+    return 26_f32 if @look.play?
+    @look.bar? ? 24_f32 : 20_f32
   end
 
   def lead? : Bool
     !@icon.empty? || !@tile.nil?
   end
 
-  # The icon, or the cover in its place.
+  # The icon, or the cover in its place: a little larger, around the same
+  # middle, so the names under each other start at one line.
   def draw_lead(c : Canvas, r : Rect, col : Color) : Nil
     if t = @tile
-      Iytm::Ui.draw_cover(c, r, t[0], t[1], @art, 6_f32)
+      Iytm::Ui.draw_cover(c, Rect.new(r.x - 3, r.y - 3, r.w + 6, r.h + 6), t[0], t[1], @art, 6_f32)
     else
       Iytm::Icons.draw(c, @icon, r, col)
     end
@@ -330,6 +344,48 @@ pub class Btn < Widget
   end
 end
 
+# What the icon at its right does, in words: out of sight until *slid* goes
+# from 0 to 1, when it slides out from the icon and fades in. Without room for
+# *text* it says *short*.
+pub class Hint < Widget
+  SLIDE = 18_f32
+  GAP = 6_f32
+  property text : String = ""
+  property short : String = ""
+  getter slid : Float64 = 0.0
+
+  def initialize
+    self.sizing = Sizing.fill
+  end
+
+  pub def slid=(v : Float64) : Nil
+    v = v.clamp(0.0, 1.0)
+    return if v == @slid
+    @slid = v
+    invalidate
+  end
+
+  pub def preferred(c : Canvas) : Size
+    Size.new(0_f32, c.line_height)
+  end
+
+  pub def draw(c : Canvas) : Nil
+    return if @slid <= 0.0
+    b = bounds
+    room = b.w - GAP
+    s = c.measure(@text).w <= room ? @text : @short
+    w = c.measure(s).w
+    return if w > room
+    # Fast at first, then slower.
+    left = (1.0 - @slid) * (1.0 - @slid)
+    fg = c.palette.fg
+    c.push_clip(b)
+    c.text(b.x + room - w + (SLIDE * left).to_f32, b.y + (b.h - c.line_height) / 2, s,
+      Color.new(fg.r, fg.g, fg.b, (255 * (1.0 - left)).round.to_u8))
+    c.pop_clip
+  end
+end
+
 # A horizontal bar, 0 to 1: click or drag to set, the wheel and the arrow
 # keys step. on_change hears the value once the drag ends; on_preview hears it
 # while the drag goes on. It is thin, and thicker with a thumb while the
@@ -354,7 +410,8 @@ pub class Bar < Widget
     v = v.clamp(0.0, 1.0)
     return if v == @value
     @value = v
-    invalidate unless @dragging
+    # Not for less than half a unit: a song moves the bar by a hair each tick.
+    invalidate unless @dragging || (v - @drawn).abs * bounds.w < 0.5
   end
 
   pub def enabled=(on : Bool) : Nil
@@ -393,7 +450,8 @@ pub class Bar < Widget
     thick = live ? 6_f32 : 4_f32
     track = Rect.new(x0, cy - thick / 2, w, thick)
     c.fill_round_rect(track, thick / 2, s.border_color)
-    fw = (w * shown).to_f32
+    @drawn = shown
+    fw = (w * @drawn).to_f32
     if fw > 0
       c.push_clip(Rect.new(x0, track.y, fw, thick))
       if @enabled
@@ -474,6 +532,8 @@ pub class Bar < Widget
 
   @dragging = false
   @drag_value = 0.0
+  # The value on show since the last draw.
+  @drawn = 0.0
 end
 
 # A column painted as its style says, whose top fades from *tone* into its
@@ -737,22 +797,26 @@ pub def draw_cover(c : Canvas, r : Rect, letter : String, thumb : String, art : 
 end
 
 # A square for album art: the cover at *thumb* once art has it, until then
-# *letter* on grey; with neither, an empty square.
+# *letter* on grey, or an icon; with none, an empty square.
 pub class Cover < Widget
   getter letter : String = ""
   getter thumb : String = ""
+  getter icon : String = ""
   property art : Covers? = nil
   # Its corners.
   property radius : Float32 = 8_f32
+  # With this it is a button: under the pointer it shows what it does.
+  property on_click : (-> Nil)? = nil
 
   def initialize(@side : Float32)
     self.sizing = Sizing.fixed(@side)
   end
 
-  pub def set(letter : String, thumb : String = "") : Nil
-    return if letter == @letter && thumb == @thumb
+  pub def set(letter : String, thumb : String = "", icon : String = "") : Nil
+    return if letter == @letter && thumb == @thumb && icon == @icon
     @letter = letter
     @thumb = thumb
+    @icon = icon
     invalidate
   end
 
@@ -766,9 +830,30 @@ pub class Cover < Widget
     r = Rect.new(b.x, b.y + (b.h - side) / 2, side, side)
     if @letter.empty?
       c.fill_round_rect(r, @radius, c.palette.button_bg)
+      k = (side * 0.44).round.to_f32
+      Iytm::Icons.draw(c, @icon, Rect.new(r.x + (side - k) / 2, r.y + (side - k) / 2, k, k), c.palette.fg)
       return
     end
     draw_cover(c, r, @letter, @thumb, @art, @radius)
+    if hovered && @on_click
+      c.fill_round_rect(r, @radius, Color.new(0_u8, 0_u8, 0_u8, 130_u8))
+      k = 24_f32
+      Iytm::Icons.draw(c, "expand", Rect.new(r.x + (side - k) / 2, r.y + (side - k) / 2, k, k), Color.new(255_u8, 255_u8, 255_u8))
+    end
+  end
+
+  pub def hovered=(v : Bool) : Nil
+    return if v == hovered
+    super
+    invalidate if @on_click
+  end
+
+  pub def handle(e : Event, ui : Context) : Bool
+    f = @on_click
+    return false if f.nil? || @letter.empty?
+    return false unless e.is_a?(MouseDown) && e.button.left?
+    f.call
+    true
   end
 end
 
@@ -916,7 +1001,8 @@ pub class NameDialog < Box
     buttons = Box.new(Axis::Row, [spacer, cancel, ok] of Widget, spacing: 8_f32)
     heading = Text.new(title, Ink::Fg)
     heading.bold = true
-    super(Axis::Column, [heading, @field, buttons] of Widget, 18_f32, 14_f32)
+    # A fixed size is along its box: in a row it is the field's width.
+    super(Axis::Column, [heading, Box.new(Axis::Row, [@field] of Widget), buttons] of Widget, 18_f32, 14_f32)
   end
 
   pub def draw(c : Canvas) : Nil

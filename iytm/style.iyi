@@ -9,7 +9,7 @@ import github.com/tuntii/kilim
 import github.com/tuntii/kilim/kilim/canvas::{Color, Palette}
 
 # iytm's own style types (a widget's style_type), for Kilim.css.
-pub TYPES = ["btn", "seek-bar", "heat-map"]
+pub TYPES = ["btn", "seek-bar", "heat-map", "status-chip"]
 
 def rgb(v : Int32, a : Int32 = 255) : Color
   Color.new(((v >> 16) & 255).to_u8, ((v >> 8) & 255).to_u8, (v & 255).to_u8, a.to_u8)
@@ -64,6 +64,7 @@ pub STYLE = <<-STYLE
   surface-2 = #f6f6f5
   track = #dcdcda
   danger = #c2410c
+  icon = #4a4a4f
   heat-0 = #eeeeec
 
   @dark
@@ -71,6 +72,7 @@ pub STYLE = <<-STYLE
     surface-2 = #1c1c1e
     track = #343437
     danger = #f0846a
+    icon = #c6c6ca
     heat-0 = #212123
 
   // The three panels and the player bar: rounded surfaces on the base.
@@ -112,15 +114,25 @@ pub STYLE = <<-STYLE
       background fg darker 8%
     :active
       background fg darker 14%
-  btn.flat, btn.icon
+  btn.tall
+    height: 36
+  btn.flat
     background transparent
     color muted
     :hover
       background button-hover
       color fg
-  btn.icon
+  // An icon alone has no word to help it: darker than muted text.
+  btn.icon, btn.bar
+    background transparent
+    color icon
     radius pill
     padding 0 8
+    :hover
+      background button-hover
+      color fg
+  btn.bar
+    height 38
   btn.nav
     background transparent
     color muted
@@ -136,14 +148,23 @@ pub STYLE = <<-STYLE
     background button-hover
     color fg
   btn.play
+    height 42
     radius pill
     background fg
     color bg
     :hover
       background fg darker 6%
+  // Disabled: still a button, with a quieter word.
   btn.off
     color muted
+    background button-bg
+    :hover
+      background button-bg
+      color muted
+  btn.flat.off, btn.icon.off, btn.bar.off, btn.nav.off
     background transparent
+    :hover
+      background transparent
 
   // The seek and volume bars: the played part, the rest, the thumb.
   seek-bar
@@ -155,6 +176,15 @@ pub STYLE = <<-STYLE
     background heat-0
     accent-color accent
     color muted
+
+  // The sidebar's two status chips; border-color is the grey dot.
+  status-chip
+    background surface-2
+    radius 10
+    color muted
+    border-color track
+  status-chip.bad
+    color danger
 
   dropdown, textbox
     radius 10
