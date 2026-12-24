@@ -23,7 +23,8 @@ import iytm/backup::{run_backups}
 import iytm/covers::{Fetched}
 import iytm/smtc::{SMTC_MSG, SMTC_SEEK, button_key}
 import iytm/island::{IslandWindow}
-import iytm/media_keys::{decode, register, unregister}
+import iytm/media_keys::{MediaKey, decode, register, unregister}
+import iytm/tray::{TrayIcon, TrayAct}
 import iytm/main_window::*
 import iytm/net::{Lines, next_order}
 import iytm/tidy::{Keeper, small_heap}
@@ -126,15 +127,31 @@ def main : Int32
   island.art = covers
   island.view.on_act = ->(name : String, at : Float64) { app.island_act(name, at); nil }
   app.island = island
+  # The icon beside the clock, which minimising and closing hide the window to.
+  tray = TrayIcon.new(win)
+  tray.texts = -> { ["tray.open", "keys.play", "keys.next", "keys.previous", "tray.quit"].map { |k| app.tr.t(k) } }
+  tray.on_act = ->(act : TrayAct) do
+    case act
+    in .open?       then island.bring_main
+    in .play_pause? then app.media_key(MediaKey::PlayPause)
+    in .next?       then app.media_key(MediaKey::Next)
+    in .previous?   then app.media_key(MediaKey::Previous)
+    in .quit?       then tray.quit
+    in .none?
+    end
+    nil
+  end
   win.hook = ->(msg : UInt32, wp : UInt64, lp : Int64) do
     # WM_SETTINGCHANGE: the system's dark mode may have changed.
     app.system_theme_changed if msg == 0x001A_u32
     # WM_SIZE: 1 is minimised, 0 and 2 are on the screen.
     app.hidden = wp == 1_u64 if msg == 0x0005_u32 && wp <= 2_u64
+    # WM_SHOWWINDOW for the window itself (lp 0): hidden to its icon, or back.
+    app.hidden = wp == 0_u64 if msg == 0x0018_u32 && lp == 0_i64
     app.panel_seek(wp.to_i32) if msg == SMTC_SEEK
     k = msg == SMTC_MSG ? button_key(wp) : decode(msg, wp, lp)
     app.media_key(k) unless k.none?
-    msg == SMTC_MSG || msg == SMTC_SEEK || !k.none?
+    tray.handle(msg, wp, lp) || msg == SMTC_MSG || msg == SMTC_SEEK || !k.none?
   end
 
   # The engine has a thread of its own, not one of those the tasks below share:
@@ -194,7 +211,9 @@ def main : Int32
     elsif bmp = selftest_bmp
       code = selftest(win, app, player, bmp, media_keys)
     else
+      tray.open
       win.run
+      tray.close
     end
     unregister(win)
     island.close
