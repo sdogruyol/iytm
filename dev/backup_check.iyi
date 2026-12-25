@@ -48,7 +48,7 @@ def lists(l : Library) : String
 end
 
 def settings(l : Library) : String
-  "#{l.lang} #{l.theme} #{l.autoplay} #{l.normalize} #{l.crossfade} #{l.island}"
+  "#{l.lang} #{l.theme} #{l.autoplay} #{l.normalize} #{l.suggest} #{l.big} #{l.crossfade} #{l.island}"
 end
 
 def made(path : String, liked : String, history : String) : Library
@@ -88,6 +88,8 @@ def round_trip(dir : String) : String?
   l.island = 2
   l.autoplay = false
   l.normalize = false
+  l.suggest = true
+  l.big = false
   file = "#{dir}/yedek ğüşıöç 🎵.json"
   b = through(l, file)
   return b if b.is_a?(String)
@@ -154,6 +156,8 @@ def takes(dir : String) : String?
   b.theme = "light"
   b.autoplay = false
   b.normalize = false
+  b.suggest = true
+  b.big = false
   b.crossfade = 4
   b.island = 1
   b.volume = 90
@@ -166,7 +170,7 @@ def takes(dir : String) : String?
   n = l.take(b)
   l.join(b)
   return "likes: #{ids(l.liked)}, history: #{ids(l.history)}, playlists: #{lists(l)}" unless ids(l.liked) == "c" && ids(l.history) == "h3" && lists(l) == "Yedekteki: c"
-  return "settings: #{settings(l)}, searches: #{l.searches}" unless settings(l) == "tr light false false 4 1" && l.searches == ["mfö"]
+  return "settings: #{settings(l)}, searches: #{l.searches}" unless settings(l) == "tr light false false true false 4 1" && l.searches == ["mfö"]
   return "what plays changed: #{ids(l.queue)} #{l.current} #{l.position} #{l.volume} #{l.repeat}" unless ids(l.queue) == "q" && l.current == 0 && l.position == 33.0 && l.volume == 35 && l.repeat == 2
   return "listening: #{l.listening}" unless l.listening == {500_000_i64 => 100, 500_001_i64 => 7, 500_002_i64 => 3600}
   return "pictures: #{l.artist_art}" unless l.artist_art == {"UCa" => "https://x/here", "UCb" => "https://x/b"}

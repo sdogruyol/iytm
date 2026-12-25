@@ -62,7 +62,8 @@ def main : Int32
   player = Player.new
   queries = Channel(Iytm::Search::Ask).new(16)
   long_queries = Channel(Iytm::Search::Ask).new(16)
-  app = App.new(player, queries, long_queries, library, music_dir, offline: !shots_dir.nil?)
+  typed_queries = Channel(Iytm::Search::Ask).new(16)
+  app = App.new(player, queries, long_queries, typed_queries, library, music_dir, offline: !shots_dir.nil?)
   # Few at a time, so covers scrolled past are not in front of those shown.
   cover_asks = Channel(Iytm::Covers::Ask).new(4)
   covers = Iytm::Covers::Covers.new(cover_asks)
@@ -151,8 +152,9 @@ def main : Int32
     g.spawn(unit: :new) { run_loader(loads, loaded); nil }
     # Searches and pages run here, one at a time, so a slow answer never
     # blocks the window; playlists and artists' lists of songs, read page
-    # after page, in a worker of their own, so nothing waits behind them.
-    [queries, long_queries].each do |asks|
+    # after page, in a worker of their own, so nothing waits behind them, nor
+    # a search behind the suggestions for it.
+    [queries, long_queries, typed_queries].each do |asks|
       g.spawn(unit: :new) do
         lines = Lines.new
         loop do
@@ -201,6 +203,7 @@ def main : Int32
     app.quit
     queries.close
     long_queries.close
+    typed_queries.close
     cover_asks.close
     saves.close
     backups.close

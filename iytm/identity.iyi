@@ -55,6 +55,21 @@ lib ::LibIytmIcon
   fun GetDpiForWindow(hwnd : Void*) : UInt32
 end
 
+@[Link("user32")]
+lib ::LibIytmIdle
+  struct LastInput
+    size : UInt32
+    time : UInt32
+  end
+
+  fun GetLastInputInfo(info : LastInput*) : Int32
+end
+
+@[Link("kernel32")]
+lib ::LibIytmTick
+  fun GetTickCount : UInt32
+end
+
 @[Link("kernel32")]
 lib ::LibIytmModule
   fun GetModuleHandleW(name : UInt16*) : Void*
@@ -260,4 +275,13 @@ pub def guid(text : String) : LibIytmOle::Guid
   8.times { |i| d4[i] = hex[16 + i * 2, 2].to_u64(16).to_u8 }
   g.d4 = d4
   g
+end
+
+# Milliseconds since the mouse or keyboard was last used, in any app.
+pub def idle_ms : Float64
+  last = LibIytmIdle::LastInput.new
+  last.size = 8_u32
+  return 0.0 if LibIytmIdle.GetLastInputInfo(pointerof(last)) == 0
+  # Both count from the start of Windows and wrap around together.
+  (LibIytmTick.GetTickCount &- last.time).to_f64
 end

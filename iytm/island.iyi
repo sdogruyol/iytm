@@ -336,7 +336,7 @@ pub class IslandView < Widget
     mid = b.x + b.w / 2
     play = Rect.new(mid - 17, cy, 34_f32, 34_f32)
     c.fill_round_rect(play, 17_f32, TEXT)
-    icon(c, play, @playing ? "pause" : "play", INK, 16_f32)
+    icon(c, play, @playing ? "pause" : "play", INK, 19_f32)
     @hits << {play, "toggle"}
     button(c, mid - 54, cy + 17, "prev", "previous", TEXT)
     button(c, mid + 54, cy + 17, "next", "next", TEXT)
@@ -352,7 +352,7 @@ pub class IslandView < Widget
   # An icon centred on x, y, clickable around it.
   def button(c : Canvas, x : Float32, y : Float32, name : String, act : String, ink : Color) : Nil
     r = Rect.new(x - 18, y - 16, 36_f32, 32_f32)
-    icon(c, r, name, ink, 18_f32)
+    icon(c, r, name, ink, 20_f32)
     @hits << {r, act}
     nil
   end
@@ -483,7 +483,7 @@ pub class IslandWindow
   end
 
   # Whether iytm's own window is the one in front, not minimized.
-  def main_front? : Bool
+  pub def main_front? : Bool
     h = @main.handle
     LibIytmIsland.GetForegroundWindow.address == h.address && LibIytmIsland.IsIconic(h) == 0
   end

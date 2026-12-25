@@ -1,8 +1,8 @@
 # Home and card searches as shelves: a title over a row of cover cards that
-# scrolls sideways (Shift+wheel, the arrows shown under the pointer, the
-# keys). A card is selected with a click, played or opened with a
-# double-click or its round play button, has a right-click menu and can be
-# dragged when it is a song.
+# scrolls sideways, whole cards at a time (Shift+wheel, the arrows, the keys).
+# A card is selected with a click, played or opened with a double-click or its
+# round play button, has a right-click menu and can be dragged when it is a
+# song. The playing song's button pauses it instead.
 #
 # Which card is selected is kept by *model*, the list the window's actions
 # read (App#main_list): an entry there is a shelf's title or a card, in the
@@ -58,6 +58,23 @@ pub def step_card(at : Tuple(Int32, Int32), key : String, sizes : Array(Int32)) 
   end
 end
 
+# A card is at least this wide, and as far from the next.
+LEAST = 136_f32
+SPACING = 16_f32
+# Room at both ends of a shelf for the frame around a selected card.
+EDGE = 8_f32
+
+# The cards of a shelf *w* wide: how many fit whole, how wide each is and the
+# space between two. Cards grow in steps of 8, so a window being resized does
+# not ask for covers of every width; the space takes the rest.
+pub def shelf_grid(w : Float32) : Tuple(Int32, Float32, Float32)
+  room = w - 2 * EDGE
+  n = Math.max(1, ((room + SPACING) / (LEAST + SPACING)).floor.to_i)
+  return {1, LEAST, SPACING} if n == 1
+  side = Math.max(LEAST, ((room - (n - 1) * SPACING) / (n * 8).to_f32).floor * 8)
+  {n, side, (room - n * side) / (n - 1).to_f32}
+end
+
 # One card: what it shows, its entry in the model, and for a song the drag key.
 pub struct ShelfCard
   getter title : String
@@ -83,10 +100,8 @@ pub struct Shelf
 end
 
 pub class ShelfView < Widget
-  CARD = 148_f32
-  GAP = 16_f32
   TITLE_H = 40_f32
-  TEXT_H = 46_f32
+  TEXT_H = 52_f32
   SPACE = 18_f32
   ARROW = 30_f32
   PLAY = 38_f32
@@ -96,12 +111,19 @@ pub class ShelfView < Widget
   getter shelves : Array(Shelf) = [] of Shelf
   property art : Covers? = nil
   property empty_text : String = ""
+  # The icon of the playing song's button: what a click on it does, or that
+  # the song is on its way.
+  getter now_icon : String = "pause"
   # A card's entry: selected (on_select), played or opened (on_activate),
   # its menu at the pointer (on_context).
   property on_select : (Int32 -> Nil)? = nil
   property on_activate : (Int32 -> Nil)? = nil
   property on_context : Proc(Int32, Float32, Float32, Nil)? = nil
+  # How far each shelf is scrolled, in cards; shown at a whole one.
   @offsets = [] of Float32
+  @fits = 1
+  @card : Float32 = LEAST
+  @gap : Float32 = SPACING
   @hover : Tuple(Int32, Int32)? = nil
   @hover_shelf = -1
 
@@ -127,8 +149,27 @@ pub class ShelfView < Widget
     drop_caches
   end
 
+  pub def now_icon=(name : String) : Nil
+    return if name == @now_icon
+    @now_icon = name
+    invalidate
+  end
+
+  # The cards take the width given; when that changes their size, the height
+  # asked for is another one, so the page is laid out once more.
+  pub def layout(r : Rect, c : Canvas) : Nil
+    super
+    n, side, gap = shelf_grid(r.w)
+    return if n == @fits && side == @card && gap == @gap
+    @fits = n
+    @card = side
+    @gap = gap
+    @offsets.each_with_index { |v, k| @offsets[k] = v.clamp(0_f32, max_offset(k)) }
+    invalidate
+  end
+
   def card_h : Float32
-    CARD + TEXT_H
+    @card + TEXT_H
   end
 
   def shelf_h(sh : Shelf) : Float32
@@ -153,12 +194,21 @@ pub class ShelfView < Widget
   end
 
   def card_rect(k : Int32, i : Int32, cy : Float32) : Rect
-    Rect.new(bounds.x + i * (CARD + GAP) - (@offsets[k]? || 0_f32), cy, CARD, card_h)
+    Rect.new(bounds.x + EDGE + (i - first_shown(k)) * (@card + @gap), cy, @card, card_h)
+  end
+
+  # Shelf k's leftmost card on show; it and the next @fits - 1 are whole.
+  def first_shown(k : Int32) : Int32
+    (@offsets[k]? || 0_f32).round.to_i
+  end
+
+  def shown?(k : Int32, i : Int32) : Bool
+    n = i - first_shown(k)
+    n >= 0 && n < @fits
   end
 
   def max_offset(k : Int32) : Float32
-    n = @shelves[k].cards.size
-    Math.max(0_f32, n * (CARD + GAP) - GAP - bounds.w)
+    Math.max(0, @shelves[k].cards.size - @fits).to_f32
   end
 
   def scroll_to(k : Int32, v : Float32) : Nil
@@ -172,12 +222,11 @@ pub class ShelfView < Widget
   # middle of its covers when it has no title (a search's).
   def arrows(k : Int32, top : Float32) : Tuple(Rect, Rect)
     if @shelves[k].title.empty?
-      y = top + (CARD - ARROW) / 2
-      return {Rect.new(bounds.x + 6, y, ARROW, ARROW), Rect.new(bounds.x + bounds.w - ARROW - 14, y, ARROW, ARROW)}
+      y = top + (@card - ARROW) / 2
+      return {Rect.new(bounds.x + EDGE + 6, y, ARROW, ARROW), Rect.new(bounds.x + bounds.w - EDGE - ARROW - 6, y, ARROW, ARROW)}
     end
     y = top + (TITLE_H - ARROW) / 2 - 4
-    # Clear of the page's scrollbar at the right.
-    r = Rect.new(bounds.x + bounds.w - ARROW - 14, y, ARROW, ARROW)
+    r = Rect.new(bounds.x + bounds.w - EDGE - ARROW, y, ARROW, ARROW)
     {Rect.new(r.x - ARROW - 8, y, ARROW, ARROW), r}
   end
 
@@ -186,7 +235,7 @@ pub class ShelfView < Widget
   pub def near_end? : Bool
     return false if @shelves.empty?
     k = @shelves.size - 1
-    (@offsets[k]? || 0_f32) >= max_offset(k) - 3 * (CARD + GAP)
+    (@offsets[k]? || 0_f32) >= max_offset(k) - 3
   end
 
   def selected_at : Tuple(Int32, Int32)?
@@ -209,19 +258,20 @@ pub class ShelfView < Widget
       sh = @shelves[k]
       next unless c.visible?(Rect.new(b.x, top, b.w, shelf_h(sh)))
       unless sh.title.empty?
-        c.text(b.x, top + (TITLE_H - c.line_height(TITLE)) / 2 - 4, fit(c, sh.title, b.w - 2 * ARROW - 24, TITLE), c.palette.fg, TITLE)
+        c.text(b.x + EDGE, top + (TITLE_H - c.line_height(TITLE)) / 2 - 4, fit(c, sh.title, b.w - 2 * EDGE - 2 * ARROW - 24, TITLE), c.palette.fg, TITLE)
       end
       c.push_clip(Rect.new(b.x - 8, cy - 8, b.w + 16, card_h + 16))
       sh.cards.each_with_index do |cd, i|
-        r = card_rect(k, i, cy)
-        next if r.x + r.w < b.x - 8 || r.x > b.x + b.w + 8
-        draw_card(c, cd, r, @hover == {k, i}, sel == {k, i})
+        next unless shown?(k, i)
+        draw_card(c, cd, card_rect(k, i, cy), @hover == {k, i}, sel == {k, i})
       end
       c.pop_clip
-      if k == @hover_shelf && max_offset(k) > 0
+      # No card is cut at the edge, so the arrows tell that there are more;
+      # over the covers of a shelf with no title only under the pointer.
+      if max_offset(k) > 0 && (k == @hover_shelf || !sh.title.empty?)
         l, r = arrows(k, top)
-        arrow(c, l, "left", (@offsets[k]? || 0_f32) > 0)
-        arrow(c, r, "right", (@offsets[k]? || 0_f32) < max_offset(k))
+        arrow(c, l, "left", first_shown(k) > 0)
+        arrow(c, r, "right", first_shown(k) < max_offset(k))
       end
     end
   end
@@ -229,7 +279,7 @@ pub class ShelfView < Widget
   def arrow(c : Canvas, r : Rect, dir : String, on : Bool) : Nil
     c.fill_round_rect(r, r.w / 2, c.palette.button_bg)
     col = on ? c.palette.fg : c.palette.border
-    k = 12_f32
+    k = 16_f32
     Iytm::Icons.draw(c, dir == "left" ? "prev-arrow" : "next-arrow", Rect.new(r.x + (r.w - k) / 2, r.y + (r.h - k) / 2, k, k), col)
   end
 
@@ -240,8 +290,8 @@ pub class ShelfView < Widget
       c.stroke_round_rect(bg, 12_f32, c.palette.focus_ring) if focused
     end
     lift = hot ? 3_f32 : 0_f32
-    cover = Rect.new(r.x, r.y - lift, CARD, CARD)
-    rad = cd.round ? CARD / 2 : 10_f32
+    cover = Rect.new(r.x, r.y - lift, r.w, r.w)
+    rad = cd.round ? r.w / 2 : 10_f32
     if hot
       c.shadow(cover, rad, 0_f32, 8_f32, 18_f32, 0_f32, Color.new(0_u8, 0_u8, 0_u8, c.palette.dark ? 150_u8 : 60_u8))
     end
@@ -250,12 +300,16 @@ pub class ShelfView < Widget
       p = play_rect(cover, cd.round)
       c.shadow(p, PLAY / 2, 0_f32, 3_f32, 8_f32, 0_f32, Color.new(0_u8, 0_u8, 0_u8, 90_u8))
       c.fill_round_rect(p, PLAY / 2, c.palette.accent)
-      k = 16_f32
-      Iytm::Icons.draw(c, cd.playing && !hot ? "radio" : "play", Rect.new(p.x + (p.w - k) / 2 + 1, p.y + (p.h - k) / 2, k, k), c.palette.on_accent)
+      k = 20_f32
+      icon = cd.playing ? @now_icon : "play"
+      icon = "radio" if icon == "pause" && !hot
+      # A triangle looks centred a little to the right.
+      nudge = icon == "play" ? 1_f32 : 0_f32
+      Iytm::Icons.draw(c, icon, Rect.new(p.x + (p.w - k) / 2 + nudge, p.y + (p.h - k) / 2, k, k), c.palette.on_accent)
     end
-    ty = cover.y + CARD + 8
-    c.text(r.x, ty, fit(c, cd.title, CARD, BOLD), cd.playing ? c.palette.accent : c.palette.fg, BOLD)
-    c.text(r.x, ty + c.line_height(BOLD) + 1, fit(c, cd.sub, CARD), c.palette.muted) unless cd.sub.empty?
+    ty = cover.y + r.w + 8
+    c.text(r.x, ty, fit(c, cd.title, r.w, BOLD), cd.playing ? c.palette.accent : c.palette.fg, BOLD)
+    c.text(r.x, ty + c.line_height(BOLD) + 1, fit(c, cd.sub, r.w), c.palette.muted) unless cd.sub.empty?
   end
 
   def play_rect(cover : Rect, round : Bool) : Rect
@@ -268,8 +322,9 @@ pub class ShelfView < Widget
     tops.each_with_index do |(top, cy), k|
       next unless y >= cy && y < cy + card_h
       @shelves[k].cards.each_with_index do |_, i|
+        next unless shown?(k, i)
         r = card_rect(k, i, cy)
-        return {k, i} if x >= r.x && x < r.x + r.w && x >= bounds.x && x < bounds.x + bounds.w
+        return {k, i} if x >= r.x && x < r.x + r.w
       end
     end
     nil
@@ -295,12 +350,10 @@ pub class ShelfView < Widget
   # Scrolls so the card is in view: sideways in its shelf, and the page.
   def show_card(at : Tuple(Int32, Int32)) : Nil
     k, i = at
-    left = i * (CARD + GAP)
-    off = @offsets[k]? || 0_f32
-    if left < off
-      scroll_to(k, left)
-    elsif left + CARD > off + bounds.w
-      scroll_to(k, left + CARD - bounds.w)
+    if i < first_shown(k)
+      scroll_to(k, i.to_f32)
+    elsif !shown?(k, i)
+      scroll_to(k, (i - @fits + 1).to_f32)
     end
     top, cy = tops[k]
     reveal(Rect.new(bounds.x, top, bounds.w, cy - top + card_h))
@@ -332,7 +385,7 @@ pub class ShelfView < Widget
       if e.button.left? && k >= 0 && max_offset(k) > 0
         top, _ = tops[k]
         l, r = arrows(k, top)
-        page = Math.max(CARD + GAP, ((bounds.w / (CARD + GAP)).floor - 1) * (CARD + GAP))
+        page = Math.max(1, @fits - 1).to_f32
         if l.contains?(e.x, e.y)
           scroll_to(k, (@offsets[k]? || 0_f32) - page)
           return true
@@ -354,7 +407,7 @@ pub class ShelfView < Widget
       return false unless e.button.left?
       _, cy = tops[at[0]]
       cover = card_rect(at[0], at[1], cy)
-      if play_rect(Rect.new(cover.x, cover.y - 3, CARD, CARD), cd.round).contains?(e.x, e.y)
+      if play_rect(Rect.new(cover.x, cover.y - 3, @card, @card), cd.round).contains?(e.x, e.y)
         pick(at)
         activate(cd.entry)
         return true
@@ -366,7 +419,7 @@ pub class ShelfView < Widget
       return false unless shift_down?
       k = shelf_at(e.y)
       return false if k < 0 || max_offset(k) <= 0
-      scroll_to(k, (@offsets[k]? || 0_f32) - e.dy * (CARD + GAP))
+      scroll_to(k, (@offsets[k]? || 0_f32) - e.dy)
       true
     when KeyDown
       at = selected_at || first_card

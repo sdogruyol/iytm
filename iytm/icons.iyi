@@ -10,12 +10,14 @@ module iytm/icons
 import std/math::{Math}
 import github.com/tuntii/kilim/kilim/geom::{Rect}
 import github.com/tuntii/kilim/kilim/canvas::{Canvas, Color}
+import github.com/tuntii/kilim/kilim/gradient::{Gradient, Stop}
 import github.com/tuntii/kilim/kilim/image::{Image}
 import github.com/tuntii/kilim/kilim/path::{Path, coverage}
 
 pub NAMES = ["home", "search", "heart", "heart-fill", "history", "sliders", "play", "pause",
   "prev", "next", "shuffle", "repeat", "repeat-one", "volume", "mute", "lyrics", "queue", "plus", "more",
-  "check", "list", "radio", "next-arrow", "prev-arrow", "window", "mark"]
+  "check", "list", "radio", "next-arrow", "prev-arrow", "window", "refresh", "globe", "close", "expand", "disc",
+  "wait-0", "wait-1", "wait-2"]
 
 # The stroke, in grid units: 1.5 px at 18 px.
 STROKE = 2.0
@@ -136,6 +138,40 @@ pub def draw(c : Canvas, name : String, r : Rect, col : Color) : Nil
     made
   end
   c.draw_image(p.image, Rect.new((ox.floor + p.x) / d, (oy.floor + p.y) / d, p.image.width / d, p.image.height / d))
+end
+
+# The logo's tile, corner to corner, as in assets/logo.svg.
+LOGO = Gradient.new(135_f32, [
+  Stop.new(Color.new(0x25_u8, 0x63_u8, 0xeb_u8), 0_f32),
+  Stop.new(Color.new(0x7c_u8, 0x3a_u8, 0xed_u8), 0.55_f32),
+  Stop.new(Color.new(0xdb_u8, 0x27_u8, 0x77_u8), 1_f32),
+])
+
+# The kilim diamond's squares across. assets/logo.svg has 16; at the sizes the
+# window draws it, fewer and larger ones keep its steps clear.
+STEPS = 12
+
+# iytm's logo as the app's icon has it: the tile, the stepped diamond and the
+# play triangle, the steps on whole device pixels.
+pub def draw_logo(c : Canvas, r : Rect) : Nil
+  d = c.density
+  half = (Math.min(r.w, r.h) * d / 2).round
+  mx = ((r.x + r.w / 2) * d).round
+  my = ((r.y + r.h / 2) * d).round
+  c.fill_gradient(Rect.new((mx - half) / d, (my - half) / d, half * 2 / d, half * 2 / d), half * 0.45_f32 / d, LOGO)
+  white = Color.new(255_u8, 255_u8, 255_u8)
+  cell = Math.max((half * 2 * 0.704_f32 / STEPS.to_f32).round, 1_f32)
+  (0...STEPS).each do |j|
+    # The row's outer two squares, left and right of the middle.
+    far = STEPS // 2 - (j * 2 + 1 - STEPS).abs // 2
+    near = Math.max(far - 2, 0)
+    y = (my + (j - STEPS // 2) * cell) / d
+    w = (far - near) * cell / d
+    c.fill_rect(Rect.new((mx - far * cell) / d, y, w, cell / d), white)
+    c.fill_rect(Rect.new((mx + near * cell) / d, y, w, cell / d), white)
+  end
+  k = cell * 7.6_f32 / d
+  draw(c, "play", Rect.new(mx / d - k * 0.5_f32, my / d - k / 2, k, k), white)
 end
 
 # *sh* at *d* device pixels a unit, its origin (fx, fy) into a pixel, in *col*:
@@ -267,6 +303,9 @@ def build(name : String, k : Float32) : Shape
     p.circle(5.5, 12, 1.7).fill
     p.circle(12, 12, 1.7).fill
     p.circle(18.5, 12, 1.7).fill
+  when "wait-0", "wait-1", "wait-2"
+    # Three dots, one of them large; drawn in turn, they move.
+    3.times { |i| p.circle(5 + 7 * i, 12, name == "wait-#{i}" ? 3.0 : 1.6).fill }
   when "check"
     p.m(5, 12.5).l(10, 17.5).l(19.5, 7).stroke
   when "radio"
@@ -279,12 +318,24 @@ def build(name : String, k : Float32) : Shape
     p.m(9, 5).l(16, 12).l(9, 19).stroke
   when "prev-arrow"
     p.m(15, 5).l(8, 12).l(15, 19).stroke
-  when "mark"
-    # iytm's own, from assets/logo.svg: the kilim diamond, a ring, with a play
-    # triangle in it.
-    p.m(12, 3.52).l(20.48, 12).l(12, 20.48).l(3.52, 12).z
-    p.m(12, 5.68).l(18.32, 12).l(12, 18.32).l(5.68, 12).z
-    p.m(10.08, 9.12).l(15.2, 12).l(10.08, 14.88).z.fill(even_odd: true)
+  when "disc"
+    p.circle(12, 12, 8.5).stroke
+    p.circle(12, 12, 2.5).stroke
+  when "close"
+    p.m(5.5, 5.5).l(18.5, 18.5).stroke
+    p.m(18.5, 5.5).l(5.5, 18.5).stroke
+  when "expand"
+    p.m(14, 4.5).l(19.5, 4.5).l(19.5, 10).stroke
+    p.m(10, 19.5).l(4.5, 19.5).l(4.5, 14).stroke
+    p.m(19.5, 4.5).l(13.5, 10.5).stroke
+    p.m(4.5, 19.5).l(10.5, 13.5).stroke
+  when "globe"
+    p.circle(12, 12, 8.5).stroke
+    p.m(3.5, 12).l(20.5, 12).stroke
+    p.m(12, 3.5).c(7, 8, 7, 16, 12, 20.5).c(17, 16, 17, 8, 12, 3.5).z.stroke
+  when "refresh"
+    p.arc(12, 12, 8, 0, 1.5).c(14.24, 4, 16.38, 4.89, 17.99, 6.44).l(20, 8.44).stroke
+    p.m(20, 4).l(20, 8.44).l(15.56, 8.44).stroke
   when "window"
     p.m(4, 7).arc(6.5, 6.5, 2.5, 1, 1.5).l(17.5, 4).arc(17.5, 6.5, 2.5, 1.5, 2)
     p.l(20, 17.5).arc(17.5, 17.5, 2.5, 0, 0.5).l(6.5, 20).arc(6.5, 17.5, 2.5, 0.5, 1).z.stroke

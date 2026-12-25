@@ -116,6 +116,7 @@ what it was working on and nothing more (`iytm/attempt.iyi`).
 | `iytm/audio/` | WASAPI output, the WebM demuxer, the engine thread's priority |
 | `iytm/opus/` | The Opus (CELT) decoder |
 | `iytm/island.iyi` | The island, a second window |
+| `iytm/now_screen.iyi` | The playing song, large, in place of the list |
 | `iytm/smtc.iyi`, `media_keys.iyi` | Windows' media card and the media keys |
 | `iytm/identity.iyi`, `window_app.iyi`, `one_copy.iyi` | The app id and shortcut, the exe's kind and icon, one open copy |
 | `iytm/disk.iyi`, `attempt.iyi` | File calls and work whose failure is an answer and not a panic |
