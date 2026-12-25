@@ -186,6 +186,8 @@ pub class App
   getter home_own : Bool = false
   @mixes : Hash(String, String) = {} of String => String
   @mix_at : Int32 = 0
+  # Whether YouTube Music's own shelves are still to come.
+  @everyone_loading : Bool = false
   # The engine's last note, for the self-test.
   getter last_note : String = ""
   # Artists whose picture was asked for while iytm runs, and those whose
@@ -1248,7 +1250,7 @@ pub class App
                   elsif !@home_error.empty? && @home_shelves.empty?
                     @home_error
                   elsif @home_own
-                    @home_loading ? "#{@tr.t("home.own")}   ·   #{@tr.t("home.mixing")}" : @tr.t("home.own")
+                    @home_loading && !@mixes.empty? ? "#{@tr.t("home.own")}   ·   #{@tr.t("home.mixing")}" : @tr.t("home.own")
                   else
                     @tr.t("home.sub")
                   end
@@ -1390,8 +1392,8 @@ pub class App
 
   # Makes the home page anew. With liked songs, a history or playlists it is
   # the user's own (own_shelves), with mixes of what they played lately
-  # to come; otherwise, or with *everyone*, YouTube Music's home page for
-  # all, whose shelves come a page at a time.
+  # to come, and YouTube Music's home page for all under it; otherwise, or
+  # with *everyone*, that page alone. Its shelves come a page at a time.
   def load_home(everyone : Bool = false) : Nil
     return if @home_loading
     @home_error = ""
@@ -1406,13 +1408,13 @@ pub class App
         @mixes[t.id] = t.artist.split(", ")[0]
         send_ask(ask("", "", @gen, mix: t.id))
       end
-      @home_loading = !@mixes.empty? && !@offline
       ask_artist_art
     else
-      @home_loading = true
       @home_shelves = [] of Iytm::Search::Shelf
-      send_ask(ask("", "", @gen, home: true))
     end
+    @everyone_loading = !@home_own || !@offline
+    send_ask(ask("", "", @gen, home: true)) if @everyone_loading
+    @home_loading = @everyone_loading
     @main_list.selected = nil
     if @view == View::Home
       refresh_main
@@ -1470,7 +1472,7 @@ pub class App
   def mix_answer(a : Iytm::Search::Answer) : Nil
     name = @mixes.delete(a.mix)
     return if name.nil?
-    @home_loading = !@mixes.empty?
+    @home_loading = !@mixes.empty? || @everyone_loading
     unless a.body.starts_with?(Iytm::Search::ERROR_MARK)
       songs = Iytm::Search.parse_radio(a.body).tracks.reject { |t| t.id == a.mix }
       songs = songs[0, Math.min(songs.size, 15)]
@@ -1487,16 +1489,18 @@ pub class App
     nil
   end
 
-  # A page of the home page: its shelves are added; up to five pages.
+  # A page of YouTube Music's home page: its shelves are added, under the
+  # user's own; up to five pages.
   def home_answer(a : Iytm::Search::Answer) : Nil
     unless a.mix.empty?
       mix_answer(a)
       return
     end
-    return if @home_own
+    return unless @everyone_loading
     text = a.body
     if text.starts_with?(Iytm::Search::ERROR_MARK)
-      @home_loading = false
+      @everyone_loading = false
+      @home_loading = !@mixes.empty?
       @home_error = @tr.message(text[1, text.size - 1])
       refresh_main if @view == View::Home
       return
@@ -1508,7 +1512,8 @@ pub class App
     if !h.token.empty? && @home_pages < 5 && !@home_visitor.empty?
       send_ask(ask("", h.token, @gen, home: true, visitor: @home_visitor))
     else
-      @home_loading = false
+      @everyone_loading = false
+      @home_loading = !@mixes.empty?
       @home_error = @tr.t("page.missing") if @home_shelves.empty?
     end
     if @view == View::Home
@@ -2593,6 +2598,7 @@ pub class App
     rebuild_playlists
     # Home is made anew: what is still asked for was for the old one.
     @mixes = {} of String => String
+    @everyone_loading = false
     @home_loading = false
     @view = View::Settings
     set_lang(@lib.lang)
