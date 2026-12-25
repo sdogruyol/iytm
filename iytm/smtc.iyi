@@ -13,6 +13,7 @@
 # the window's thread, from its message loop. All it does is post the button
 # to the window as SMTC_MSG, for the window's hook to act on.
 
+{% if flag?(:win32) %}
 @[Unsafe("binds the WinRT runtime and Windows.Media's media panel through their vtables, and makes a static COM object in CoTaskMemAlloc'd memory for its button handler")]
 module iytm/smtc
 
@@ -365,3 +366,52 @@ def guid(text : String) : LibIytmRt::Guid
   g.d4 = d4
   g
 end
+{% else %}
+# No-op SMTC stub on non-Windows platforms.
+module iytm/smtc
+
+import github.com/tuntii/kilim
+import iytm/media_keys::{MediaKey}
+
+pub SMTC_MSG = 0x8060_u32
+pub SMTC_SEEK = 0x8061_u32
+
+pub CLOSED  = 0
+pub STOPPED = 2
+pub PLAYING = 3
+pub PAUSED  = 4
+
+pub def button_key(wp : UInt64) : MediaKey
+  MediaKey::None
+end
+
+pub class Panel
+  def self.open(win : Kilim::Window::Window) : Panel?
+    nil
+  end
+
+  def show(id : String, title : String, artist : String, album : String, art : String) : Nil
+    nil
+  end
+
+  def state=(s : Int32) : Nil
+    nil
+  end
+
+  def timeline(length : Float64, at : Float64, playing : Bool) : Nil
+    nil
+  end
+
+  def clear : Nil
+    nil
+  end
+
+  def button_thread : UInt32
+    0_u32
+  end
+
+  def ui_thread : UInt32
+    0_u32
+  end
+end
+{% end %}

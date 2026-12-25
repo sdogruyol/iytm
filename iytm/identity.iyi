@@ -11,6 +11,7 @@
 # The icon is the exe's own, linked in from assets/iytm.res by
 # iytm/window_app; the window takes it too, at its DPI's sizes.
 
+{% if flag?(:win32) %}
 @[Unsafe("binds shell32, ole32, user32 and kernel32 calls on wide strings and an icon handle, and the shell link's COM objects through their vtables")]
 module iytm/identity
 
@@ -261,3 +262,55 @@ pub def guid(text : String) : LibIytmOle::Guid
   g.d4 = d4
   g
 end
+{% else %}
+# App identity on Linux: reads the region from LC_ALL/LANG and sets X11
+# WM_CLASS on the window so desktop panels show "iytm" instead of "kilim".
+@[Unsafe("sets X11 WM_CLASS property on the window")]
+module iytm/identity
+
+import github.com/tuntii/kilim
+
+pub APP_ID = "iytm"
+
+@[Link("X11")]
+lib ::LibIytmX11
+  fun XOpenDisplay(name : UInt8*) : Void*
+  fun XChangeProperty(dpy : Void*, w : UInt64, prop : UInt64, kind : UInt64, format : Int32, mode : Int32, data : UInt8*, nelements : Int32) : Int32
+  fun XFlush(dpy : Void*) : Int32
+  fun XCloseDisplay(dpy : Void*) : Int32
+end
+
+# Two-letter country code from LC_ALL or LANG ("TR", "US"); "TR" when unset.
+pub def region : String
+  loc = Program.env("LC_ALL") || Program.env("LANG") || ""
+  if idx = loc.index('_')
+    code = loc[idx + 1, 2].upcase
+    return code if code.size == 2 && code.chars.all?(&.ascii_uppercase?)
+  end
+  "TR"
+end
+
+pub def take_app_id : Nil
+  nil
+end
+
+# Sets X11 WM_CLASS (atom 67, STRING 31) to APP_ID so the window manager
+# groups the window under "iytm" and matches its .desktop entry.
+pub def show_icon(win : Kilim::Window::Window) : Nil
+  dpy = LibIytmX11.XOpenDisplay(Pointer(UInt8).new(0_u64))
+  return nil if dpy.address == 0
+  wm_class = "#{APP_ID}\0#{APP_ID}\0"
+  LibIytmX11.XChangeProperty(dpy, win.window, 67_u64, 31_u64, 8, 0, wm_class.to_unsafe, wm_class.bytesize.to_i32)
+  LibIytmX11.XFlush(dpy)
+  LibIytmX11.XCloseDisplay(dpy)
+  nil
+end
+
+pub def shortcut_path : String?
+  nil
+end
+
+pub def keep_shortcut : String
+  "skipped"
+end
+{% end %}

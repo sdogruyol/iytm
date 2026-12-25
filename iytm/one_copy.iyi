@@ -10,9 +10,9 @@ module iytm/one_copy
 
 import std/time::{Time}
 import github.com/tuntii/kilim
-import iytm/identity::{wide}
 
 {% if flag?(:win32) %}
+import iytm/identity::{wide}
 @[Link("kernel32")]
 lib ::LibIytmMutex
   fun CreateMutexW(security : Void*, owned : Int32, name : UInt16*) : Void*

@@ -4,23 +4,76 @@
 
 # iytm
 
-### The unofficial YouTube Music app for Windows.<br>5 MB on disk, 50 MB in memory, 100% iyi.
+### The unofficial YouTube Music app for Windows and Ubuntu (Linux).<br>No browser inside, 100% iyi.
 
 **No Google sign-in, no account. Your likes, playlists and history stay on your PC.**
 
-One exe with no browser inside, written in [iyi](https://iyi.dev), which is also Turkish for *good*.
+Native desktop app with no Electron or WebView, written in [iyi](https://iyi.dev), which is also Turkish for *good*.
 
-<a href="https://github.com/sdogruyol/iytm/releases/latest/download/iytm.exe"><img src="assets/get.svg" width="330" alt="Download iytm.exe for Windows"></a>
+**English** · [Türkçe](README.tr.md)
 
-<sub>For 64-bit Windows 10 and 11. Windows warns you the first time: <a href="#install">what to click</a></sub>
-
-[Install](#install) · [Your data](#no-sign-in-and-your-data-stays-on-your-pc) · [Features](#features) · [Keys](#keys) · [Unofficial](#unofficial)
+[Ubuntu / Linux Install](#ubuntu--linux-quick-install) · [Windows Install](#windows-install) · [Your data](#no-sign-in-and-your-data-stays-on-your-pc) · [Features](#features) · [Keys](#keys) · [Unofficial](#unofficial)
 
 <img src="docs/shots/dark-home.png" width="900" alt="iytm's Home: songs to hear again, picks from the liked songs, the queue, and the week's listening hour by hour">
 
 </div>
 
-## Install
+## Ubuntu / Linux (Quick Install)
+
+### One-command automated install & run
+
+```bash
+./install.sh
+```
+
+`install.sh` automatically:
+1. Checks required runtime libraries (`X11`, `Cairo`, `FreeType`, `HarfBuzz`, `ALSA`) and sets up local linker symlinks in `~/.local/lib/iytm-deps` (no `sudo` needed if the runtime libraries are already present).
+2. Installs the `iyi` (`0.22.0`) compiler to `~/.local/bin/iyi` if it is not installed yet.
+3. Compiles a release binary to `~/.local/bin/iytm`.
+4. Installs the application icon and `.desktop` launcher so **iytm** appears in your Ubuntu application menu.
+
+To launch right away (builds automatically if not built yet):
+
+```bash
+./run.sh
+```
+
+Or using `make`:
+
+```bash
+make install   # build & install to ~/.local/bin/iytm + desktop entry
+make run       # launch iytm
+make test      # run audio, demuxer, decoder, and UI checks
+```
+
+<details>
+<summary><b>System packages (if any runtime library is missing on a fresh Ubuntu)</b></summary>
+
+```bash
+sudo apt update && sudo apt install -y curl build-essential libx11-dev libcairo2-dev libfreetype-dev libharfbuzz-dev libasound2-dev zenity
+```
+
+</details>
+
+<details>
+<summary><b>Update or uninstall on Ubuntu</b></summary>
+
+- **Update:** Pull the latest changes and run `./install.sh` again. Your library in `~/iytm` stays untouched.
+- **Uninstall:** Run `./install.sh --uninstall` (removes `~/.local/bin/iytm` and the desktop entry). To also remove your library and cached covers, delete `~/iytm`.
+
+</details>
+
+### Added for Ubuntu / Linux
+
+- **Native Ubuntu / Linux support:** `ALSA` audio output (PipeWire/PulseAudio compatible) instead of WASAPI, `zenity`-based file dialog, and X11 `WM_CLASS` (`iytm`) window identity.
+- **Automated setup:** `install.sh`, `run.sh`, and `Makefile` to build, install, and create the desktop launcher.
+- **UI fix:** Fixed the text box height in the New Playlist / Rename Playlist modal (`NameDialog`).
+
+## Windows Install
+
+<a href="https://github.com/sdogruyol/iytm/releases/latest/download/iytm.exe"><img src="assets/get.svg" width="330" alt="Download iytm.exe for Windows"></a>
+
+<sub>For 64-bit Windows 10 and 11. Windows warns you the first time: <a href="#windows-install">what to click</a></sub>
 
 1. **[Download iytm.exe](https://github.com/sdogruyol/iytm/releases/latest/download/iytm.exe)** and open it. That one file is the whole app.
 2. **Windows shows a blue warning?** Click **More info**, then **Run anyway**. It asks only the first time.
@@ -63,7 +116,7 @@ the one of your file:
 </details>
 
 <details>
-<summary><b>Update, move or uninstall</b></summary>
+<summary><b>Update, move or uninstall (Windows)</b></summary>
 
 **Update:** close iytm and put the new exe in the old one's place. Your library stays. Windows may ask
 once more, as the exe is a new one.
@@ -82,8 +135,8 @@ its own behind it.
 
 | Who knows | What |
 |---|---|
-| **Your PC, and nobody else** | Your likes, playlists, history, past searches and settings. They are one file: `%APPDATA%\iytm\library.json` |
-| **YouTube** | What any visitor without an account shows it: what you search for, open and play, your IP address, the app's language and the country set in Windows. iytm is a new visitor at every start |
+| **Your PC, and nobody else** | Your likes, playlists, history, past searches and settings. They are one file: `~/iytm/library.json` on Ubuntu, `%APPDATA%\iytm\library.json` on Windows |
+| **YouTube** | What any visitor without an account shows it: what you search for, open and play, your IP address, the app's language and the country set on your system. iytm is a new visitor at every start |
 | **Cloudflare or Google** | That you look up the addresses of YouTube's servers |
 | **Anyone else** | Nothing. iytm sends no statistics and no crash reports |
 
@@ -99,7 +152,7 @@ one file.
 - **They follow the song,** line by line, with the line being sung lit up.
 - **Missed something?** Click a line and the song plays from there.
 - **Copy them all** with one click.
-- **Keep singing in another window:** the line is on the [island](#island) too.
+- **Keep singing in another window:** the line is on the [island](#island) too (Windows).
 
 <img src="docs/shots/dark-lyrics.png" width="820" alt="The lyrics of the playing song, with the line being sung in white">
 
@@ -125,7 +178,7 @@ one file.
   playlists. On the first day it has YouTube Music's own mixes, hits and new releases.
 - **A radio from any song.** Start it, and the queue fills with music like it.
 - **Autoplay.** When the queue ends, similar songs follow.
-- **Right click a song** to play it next, queue it, go to its artist or album, or copy its link.
+- **Right click a song** to play it next, queue it, go to its artist or album, copy its link, or download it as Opus.
 
 ### 🎧 Music that keeps going
 
@@ -141,7 +194,7 @@ one file.
 
 <a id="island"></a>
 
-### 🏝️ An island over your windows
+### 🏝️ An island over your windows *(Windows)*
 
 You are in another window, a song comes on, and you want to know what it is. Turn on the island in
 Settings and the playing song stays in a small pill at the top of the screen. Point at it and it opens:
@@ -153,14 +206,12 @@ is gone while an app fills the screen.
 <img src="docs/shots/island-open.png" width="420" alt="The island, open: the cover, the song, the line being sung, the position and the buttons">
 </p>
 
-### 🪟 At home in Windows
+### 🪟 Desktop integration
 
-- **Media keys** work while you are in another window.
-- **Windows' media card,** in Quick Settings and on the lock screen, has the cover and the buttons, and a
-  timeline you can drag where Windows shows one.
-- **Light and dark** follow Windows, or stay on the one you pick. The window takes on a tint of the
+- **Light and dark** follow your system or stay on the one you pick. The window takes on a tint of the
   cover that is playing.
 - **English and Turkish,** switched on the spot.
+- **On Windows:** Media keys work while you are in another window, and Windows' media card in Quick Settings and on the lock screen shows the cover, buttons, and a draggable timeline.
 
 ### 📊 Your listening, on your disk
 
@@ -171,18 +222,16 @@ is gone while an app fills the screen.
 - **It looks after itself.** iytm keeps a copy at every start. Should the library ever be damaged, it goes
   back to that copy and tells you.
 
-### 🪶 5 MB, and no browser in it
+### 🪶 Lightweight, and no browser in it
 
-- **One exe.** No installer, no Electron, no WebView, nothing to install beside it.
-- **30 MB of memory** when it opens, and 47 MB after three hours of music.
+- **No installer, no Electron, no WebView.**
+- **~30 MB of memory** when it opens, and ~47 MB after three hours of music.
 - **Under 2% of one core** while it plays. Minimised, it draws nothing at all.
 - **100% iyi.** [kilim](https://github.com/Tuntii/kilim) draws the window, and what unpacks and decodes the
   songs is written in [iyi](https://iyi.dev) as well. Over a whole song, its Opus decoder was never off
   libopus by more than 0.0000004.
 
 <sub>The songs, artists and lyrics in the pictures are made up.</sub>
-
-<p align="center"><a href="https://github.com/sdogruyol/iytm/releases/latest/download/iytm.exe"><img src="assets/get.svg" width="330" alt="Download iytm.exe for Windows"></a></p>
 
 ## Keys
 
@@ -198,7 +247,7 @@ is gone while an app fills the screen.
 | `Ctrl` `Enter` | play the selected song |
 
 A right click on a song has the rest: play it next, start its radio, go to its artist or album, copy
-its link.
+its link, or **Download (Opus)**.
 
 ## Unofficial
 
@@ -210,8 +259,6 @@ songs then do not play until iytm catches up. Calling it may conflict with YouTu
 <summary><b>The fine print</b></summary>
 
 - The sound is YouTube's Opus stream, about 128 kbps, as YouTube Music plays it without Premium.
-- Memory is counted as in Task Manager. After almost 14 hours it was 51 MB; going through 240 songs in
-  a row took it to 103 MB.
 - How soon a song starts depends on your connection.
 - Not every song has lyrics. Some have them without times: those are shown whole and do not follow.
 - An imported playlist is a copy: later changes to the original do not come in. A private one cannot be
@@ -222,16 +269,19 @@ songs then do not play until iytm catches up. Calling it may conflict with YouTu
   and when it cannot have the rest, the queue goes on.
 - The library is saved when something changes and every five seconds while a song plays. If the file is
   damaged, iytm goes back to the copy it made when it last started, and says so.
-- A media key that another app took first stays with that app.
 
 </details>
 
-So far iytm has run on Windows 11. It is meant for Windows 10 too, but has not been tried there: if you
-do, please [open an issue](https://github.com/sdogruyol/iytm/issues) and say how it went.
-
 ## Development
 
-You need [iyi](https://iyi.dev) 0.22.0 and the Visual C++ build tools.
+On Ubuntu / Linux:
+
+```bash
+./install.sh
+make test
+```
+
+On Windows, you need [iyi](https://iyi.dev) 0.22.0 and the Visual C++ build tools:
 
 ```powershell
 iyi run iytm.iyi
@@ -244,5 +294,5 @@ The window's look is by [Tuntii](https://github.com/Tuntii), who writes kilim.
 
 ## License
 
-[Apache 2.0](LICENSE). The exe also holds kilim, a font, tables from libopus and a few maths functions;
+[Apache 2.0](LICENSE). The app also holds kilim, a font, tables from libopus and a few maths functions;
 their licences are in [THIRD-PARTY.txt](THIRD-PARTY.txt).

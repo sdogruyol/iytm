@@ -3,6 +3,7 @@
 *.bmp
 *.webm
 *.old
+iytm_bin
 
 # Pixels jpeg_check writes beside its fixtures
 dev/fixtures/*.rgba

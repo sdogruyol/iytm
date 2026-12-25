@@ -12,6 +12,7 @@
 #
 # An Output belongs to the thread that opened it.
 
+{% if flag?(:win32) %}
 @[Unsafe("binds ole32 and the WASAPI COM interfaces to play PCM")]
 module iytm/audio/wasapi
 
@@ -310,3 +311,183 @@ pub class Output
   # Frames written but not played yet, as far as is known.
   @queued : Int32
 end
+{% else %}
+# Sound out of the default speakers on Linux through ALSA (`libasound`), in
+# interleaved 32-bit float frames at 48 kHz stereo. On Ubuntu with PipeWire or
+# PulseAudio, the "default" PCM device routes to the active output sink.
+@[Unsafe("binds libasound (ALSA) to play PCM on Linux")]
+module iytm/audio/wasapi
+
+import std/int
+import std/text
+
+@[Link("asound")]
+lib ::LibIytmAlsa
+  fun snd_pcm_open(pcm : Void**, name : UInt8*, stream : Int32, mode : Int32) : Int32
+  fun snd_pcm_close(pcm : Void*) : Int32
+  fun snd_pcm_set_params(pcm : Void*, format : Int32, access : Int32, channels : UInt32, rate : UInt32, soft_resample : Int32, latency : UInt32) : Int32
+  fun snd_pcm_get_params(pcm : Void*, buffer_size : UInt64*, period_size : UInt64*) : Int32
+  fun snd_pcm_prepare(pcm : Void*) : Int32
+  fun snd_pcm_drop(pcm : Void*) : Int32
+  fun snd_pcm_drain(pcm : Void*) : Int32
+  fun snd_pcm_avail_update(pcm : Void*) : Int64
+  fun snd_pcm_delay(pcm : Void*, delayp : Int64*) : Int32
+  fun snd_pcm_writei(pcm : Void*, buffer : Void*, size : UInt64) : Int64
+  fun snd_pcm_recover(pcm : Void*, err : Int32, silent : Int32) : Int32
+  fun snd_strerror(errnum : Int32) : UInt8*
+end
+
+SND_PCM_STREAM_PLAYBACK       = 0
+SND_PCM_ACCESS_RW_INTERLEAVED = 3
+SND_PCM_FORMAT_FLOAT_LE       = 14
+# 200 ms target buffer latency in microseconds, matching WASAPI's buffer.
+LATENCY_US                    = 200_000_u32
+
+def alsa_error(what : String, err : Int32) : String
+  msg = LibIytmAlsa.snd_strerror(err)
+  return "#{what} failed: #{err}" if msg.address == 0
+  detail = String.build do |io|
+    i = 0
+    while msg[i] != 0_u8
+      io << msg[i].unsafe_chr
+      i += 1
+    end
+  end
+  "#{what} failed: #{detail}"
+end
+
+pub class Output
+  getter rate : Int32
+  getter channels : Int32
+  # Frames the device buffer holds.
+  getter buffer_frames : Int32
+
+  def initialize(@pcm : Void*, @rate : Int32, @channels : Int32, @buffer_frames : Int32)
+    @closed = false
+  end
+
+  # The default playback device, set up for float frames at *rate* with *channels*.
+  # Answers why when there is no device or it refuses.
+  pub def self.open(rate : Int32 = 48000, channels : Int32 = 2) : Output | String
+    return "invalid channels: #{channels}" if channels <= 0 || channels > 8
+    pcm = Pointer(Void).new(0_u64)
+    err = LibIytmAlsa.snd_pcm_open(pointerof(pcm), "default".to_unsafe, SND_PCM_STREAM_PLAYBACK, 0)
+    return alsa_error("snd_pcm_open", err) if err < 0
+    err = LibIytmAlsa.snd_pcm_set_params(pcm, SND_PCM_FORMAT_FLOAT_LE, SND_PCM_ACCESS_RW_INTERLEAVED, channels.to_u32, rate.to_u32, 1, LATENCY_US)
+    if err < 0
+      LibIytmAlsa.snd_pcm_close(pcm)
+      return alsa_error("snd_pcm_set_params", err)
+    end
+    buf_frames = 0_u64
+    period_frames = 0_u64
+    err = LibIytmAlsa.snd_pcm_get_params(pcm, pointerof(buf_frames), pointerof(period_frames))
+    if err < 0
+      LibIytmAlsa.snd_pcm_close(pcm)
+      return alsa_error("snd_pcm_get_params", err)
+    end
+    Output.new(pcm, rate, channels, buf_frames.to_i32)
+  end
+
+  # PipeWire / PulseAudio routes "default" to the active sink automatically.
+  pub def default? : Bool
+    true
+  end
+
+  # Frames that fit now; -1 when the device is gone or cannot recover.
+  pub def free_frames : Int32
+    return -1 if @closed
+    avail = LibIytmAlsa.snd_pcm_avail_update(@pcm)
+    if avail < 0
+      return -1 if LibIytmAlsa.snd_pcm_recover(@pcm, avail.to_i32, 1) < 0
+      avail = LibIytmAlsa.snd_pcm_avail_update(@pcm)
+      return -1 if avail < 0
+    end
+    n = avail.to_i32
+    n > @buffer_frames ? @buffer_frames : n
+  end
+
+  # Frames written but not played yet.
+  pub def queued_frames : Int32
+    return 0 if @closed
+    delay = 0_i64
+    return 0 if LibIytmAlsa.snd_pcm_delay(@pcm, pointerof(delay)) < 0
+    delay > 0 ? delay.to_i32 : 0
+  end
+
+  # Copies *frames* interleaved frames from samples[offset..]; recovers once on
+  # underrun/suspend and returns false when the device refuses.
+  pub def write(samples : Array(Float32), offset : Int32, frames : Int32) : Bool
+    return true if frames <= 0
+    return false if @closed
+    done = 0
+    while done < frames
+      ptr = (samples.to_unsafe + offset + done * @channels).as(Void*)
+      n = LibIytmAlsa.snd_pcm_writei(@pcm, ptr, (frames - done).to_u64)
+      if n < 0
+        return false if LibIytmAlsa.snd_pcm_recover(@pcm, n.to_i32, 1) < 0
+        n = LibIytmAlsa.snd_pcm_writei(@pcm, ptr, (frames - done).to_u64)
+        return false if n < 0
+      end
+      done += n.to_i32
+    end
+    true
+  end
+
+  # Prepares the PCM stream for writing.
+  pub def start : Bool
+    return false if @closed
+    LibIytmAlsa.snd_pcm_prepare(@pcm) >= 0
+  end
+
+  pub def stop : Nil
+    return nil if @closed
+    LibIytmAlsa.snd_pcm_drop(@pcm)
+    LibIytmAlsa.snd_pcm_prepare(@pcm)
+    nil
+  end
+
+  # Drops what was written and not yet played (for a seek or a skip).
+  pub def reset : Nil
+    stop
+  end
+
+  pub def close : Nil
+    return nil if @closed
+    @closed = true
+    LibIytmAlsa.snd_pcm_drop(@pcm)
+    LibIytmAlsa.snd_pcm_close(@pcm)
+    @pcm = Pointer(Void).new(0_u64)
+    nil
+  end
+
+  # Writes all of *samples* (interleaved), waiting for room as the device plays.
+  # false when the device went away.
+  pub def play(samples : Array(Float32)) : Bool
+    total = samples.size // @channels
+    done = 0
+    while done < total
+      free = free_frames
+      return false if free < 0
+      n = free < total - done ? free : total - done
+      if n > 0
+        return false unless write(samples, done * @channels, n)
+        done += n
+      else
+        sleep 10
+      end
+    end
+    true
+  end
+
+  # Waits until everything written has been played, or the device is gone.
+  pub def drain : Nil
+    return nil if @closed
+    LibIytmAlsa.snd_pcm_drain(@pcm)
+    LibIytmAlsa.snd_pcm_prepare(@pcm)
+    nil
+  end
+
+  @pcm : Void*
+  @closed : Bool
+end
+{% end %}
