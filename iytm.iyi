@@ -28,8 +28,12 @@ import iytm/main_window::*
 import iytm/net::{Lines, next_order}
 import iytm/tidy::{Keeper, small_heap}
 import iytm/audio/priority::{sound_first}
-import iytm/selftest::{selftest, selftest_restore, soak}
-import iytm/shots::{shots, shots_library, shots_covers}
+# The tests run PowerShell scripts, which virus scanners hold against an exe:
+# a release build has none of them.
+{% unless flag?(:release) %}
+  import iytm/selftest::{selftest, selftest_restore, soak}
+  import iytm/shots::{shots, shots_library, shots_covers}
+{% end %}
 
 # How long the engine gets to end when the window closes.
 ENGINE_END_MS = 2000
@@ -45,20 +49,26 @@ end
 def main : Int32
   return Iytm::FileDialog.pick if Iytm::FileDialog.picking?
   small_heap
-  restore_check = !Program.env("IYTM_SELFTEST_RESTORE").nil?
-  selftest_bmp = Program.env("IYTM_SELFTEST")
-  soak_minutes = (Program.env("IYTM_SOAK") || "").to_i? || 0
-  shots_dir = Program.env("IYTM_SHOTS")
-  if (selftest_bmp || restore_check || soak_minutes > 0 || shots_dir) && (Program.env("IYTM_DATA").nil? || Program.env("IYTM_MUSIC").nil?)
-    puts "the self-test needs IYTM_DATA and IYTM_MUSIC pointing at scratch places"
-    return 2
-  end
+  shots_dir = nil.as(String?)
+  {% unless flag?(:release) %}
+    restore_check = !Program.env("IYTM_SELFTEST_RESTORE").nil?
+    selftest_bmp = Program.env("IYTM_SELFTEST")
+    soak_minutes = (Program.env("IYTM_SOAK") || "").to_i? || 0
+    shots_dir = Program.env("IYTM_SHOTS")
+    if (selftest_bmp || restore_check || soak_minutes > 0 || shots_dir) && (Program.env("IYTM_DATA").nil? || Program.env("IYTM_MUSIC").nil?)
+      puts "the self-test needs IYTM_DATA and IYTM_MUSIC pointing at scratch places"
+      return 2
+    end
+  {% end %}
   # A second copy would write its own library over this one's.
   library_path = Library.default_path
   return 0 unless Iytm::OneCopy.only?(library_path)
   # Before the window: its media session and taskbar button carry the id.
   take_app_id
-  library = shots_dir ? shots_library(library_path) : Library.load(library_path)
+  library = Library.load(library_path)
+  {% unless flag?(:release) %}
+    library = shots_library(library_path) if shots_dir
+  {% end %}
   player = Player.new
   queries = Channel(Iytm::Search::Ask).new(16)
   long_queries = Channel(Iytm::Search::Ask).new(16)
@@ -67,7 +77,9 @@ def main : Int32
   cover_asks = Channel(Iytm::Covers::Ask).new(4)
   covers = Iytm::Covers::Covers.new(cover_asks)
   app.art = covers
-  shots_covers(covers) if shots_dir
+  {% unless flag?(:release) %}
+    shots_covers(covers) if shots_dir
+  {% end %}
   win = Kilim.window("iytm", 1240, 780, app.root)
   Iytm::OneCopy.mark(win, library_path)
   show_icon(win)
@@ -185,17 +197,21 @@ def main : Int32
       end
     end
     app.restore
-    if sd = shots_dir
-      code = shots(win, app, island, sd)
-    elsif restore_check
-      code = selftest_restore(win, app, player)
-    elsif soak_minutes > 0
-      code = soak(win, app, soak_minutes)
-    elsif bmp = selftest_bmp
-      code = selftest(win, app, player, bmp, media_keys)
-    else
+    {% if flag?(:release) %}
       win.run
-    end
+    {% else %}
+      if sd = shots_dir
+        code = shots(win, app, island, sd)
+      elsif restore_check
+        code = selftest_restore(win, app, player)
+      elsif soak_minutes > 0
+        code = soak(win, app, soak_minutes)
+      elsif bmp = selftest_bmp
+        code = selftest(win, app, player, bmp, media_keys)
+      else
+        win.run
+      end
+    {% end %}
     unregister(win)
     island.close
     app.quit

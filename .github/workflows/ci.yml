@@ -130,6 +130,10 @@ jobs:
           # exe below would not tell.
           $vc = [regex]::Match([System.Text.Encoding]::ASCII.GetString($pe), '(?i)(vcruntime|msvcp)\w*\.dll')
           if ($vc.Success) { throw "the exe needs $($vc.Value), which a clean Windows does not have" }
+          # Nothing of the tests, which run PowerShell scripts: Microsoft Defender took
+          # an exe with them for a trojan (#10).
+          $test = [regex]::Match([System.Text.Encoding]::ASCII.GetString($pe), '(?i)powershell|ExecutionPolicy|keybd_event|IYTM_SELFTEST')
+          if ($test.Success) { throw "the exe has '$($test.Value)' of the tests in it" }
           # Its icon and version information, from assets/iytm.res.
           Add-Type -Namespace R -Name K -MemberDefinition @'
           [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadLibraryExW(string path, IntPtr file, uint flags);
@@ -163,15 +167,19 @@ jobs:
           "up for 15 s, with its window: $($p.MainWindowTitle)"
 
       # The window and the island drawn from a made-up library, no network
-      # (iytm/shots.iyi), in dark and light, for review.
+      # (iytm/shots.iyi), in dark and light, for review. A debug build: the release
+      # one has no tests in it.
       - name: Screenshots
         shell: pwsh
         run: |
+          iyi build iytm.iyi -o iytm-debug.exe
+          if ($LASTEXITCODE -ne 0) { throw "the debug build failed" }
+          $env:KILIM_TELEMETRY = "0"
           $env:IYTM_DATA = "$env:RUNNER_TEMP\shots\library.json"
           $env:IYTM_MUSIC = "$env:RUNNER_TEMP\shots\music"
           $env:IYTM_SHOTS = "$PWD\shots"
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\shots" | Out-Null
-          $p = Start-Process -FilePath "$PWD\iytm.exe" -PassThru -RedirectStandardOutput shots.log
+          $p = Start-Process -FilePath "$PWD\iytm-debug.exe" -PassThru -RedirectStandardOutput shots.log
           if (-not $p.WaitForExit(240000)) { Stop-Process -Id $p.Id; throw "the screenshots took over 4 minutes" }
           Get-Content shots.log
           # Its exit code is not read: Start-Process with a redirect often loses it.

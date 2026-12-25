@@ -174,6 +174,9 @@ Remove-Item Env:IYTM_SELFTEST; $env:IYTM_SELFTEST_RESTORE="1"; iyi run iytm.iyi
 `IYTM_SHOTS=<folder>` takes the screenshots of a made-up library, with no network. The README's
 pictures are these at 200%, with a title bar drawn around the window.
 
+All of these need a debug build. A release build leaves the tests out: they run PowerShell scripts,
+which virus scanners hold against an exe.
+
 CI (`.github/workflows/ci.yml`) also type-checks everything, builds the release exe, checks its icon
 and version and that it needs no Visual C++ runtime, starts it for 15 s, and keeps the screenshots
 and the exe as artifacts.
