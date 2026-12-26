@@ -1,0 +1,238 @@
+# iytm in the notification area, beside the clock. The icon is there as long
+# as the app is open. Minimising the window and closing it both hide it: it
+# leaves the taskbar and the music plays on. A click on the icon brings it
+# back; the menu of a right click has the player's buttons and the way out.
+# Settings can have closing the window end the app instead.
+#
+# The icon's messages come to the main window as TRAY_MSG. When there is no
+# icon, as with no taskbar running, nothing is hidden, since nothing could
+# bring it back: the window then minimises and closes as any other.
+
+@[Unsafe("binds shell32 and user32 calls that take the window's handle, wide strings and a struct filled here")]
+module iytm/tray
+
+import std/static_array
+import github.com/tuntii/kilim
+import iytm/identity::{wide}
+# Its LibIytmIsland: GetCursorPos and its Point, once.
+import iytm/island
+
+{% if flag?(:win32) %}
+@[Link("shell32")]
+lib ::LibIytmTray
+  # NOTIFYICONDATAW, all of it.
+  struct IconData
+    cb : UInt32
+    hwnd : Void*
+    id : UInt32
+    flags : UInt32
+    message : UInt32
+    icon : Void*
+    tip : StaticArray(UInt16, 128)
+    state : UInt32
+    state_mask : UInt32
+    info : StaticArray(UInt16, 256)
+    version : UInt32
+    info_title : StaticArray(UInt16, 64)
+    info_flags : UInt32
+    guid : StaticArray(UInt32, 4)
+    balloon_icon : Void*
+  end
+
+  fun Shell_NotifyIconW(what : UInt32, data : IconData*) : Int32
+end
+
+@[Link("user32")]
+lib ::LibIytmTrayWin
+  fun RegisterWindowMessageW(name : UInt16*) : UInt32
+  fun SendMessageW(hwnd : Void*, msg : UInt32, wp : UInt64, lp : Int64) : Int64
+  fun PostMessageW(hwnd : Void*, msg : UInt32, wp : UInt64, lp : Int64) : Int32
+  fun SetForegroundWindow(hwnd : Void*) : Int32
+  fun CreatePopupMenu : Void*
+  fun AppendMenuW(menu : Void*, flags : UInt32, id : UInt64, text : UInt16*) : Int32
+  fun SetMenuDefaultItem(menu : Void*, item : UInt32, by_position : UInt32) : Int32
+  fun TrackPopupMenu(menu : Void*, flags : UInt32, x : Int32, y : Int32, reserved : Int32, hwnd : Void*, rect : Void*) : Int32
+  fun DestroyMenu(menu : Void*) : Int32
+end
+{% end %}
+
+# What the icon sends the window: WM_APP and a number of its own, as
+# SMTC_MSG is.
+pub TRAY_MSG = 0x8062_u32
+
+WM_NULL       = 0x0000_u32
+WM_CLOSE      = 0x0010_u32
+WM_GETICON    = 0x007F_u32
+WM_SYSCOMMAND = 0x0112_u32
+WM_LBUTTONUP  = 0x0202_i64
+WM_RBUTTONUP  = 0x0205_i64
+SC_MINIMIZE   = 0xF020_u64
+NIM_ADD       = 0_u32
+NIM_MODIFY    = 1_u32
+NIM_DELETE    = 2_u32
+# NIF_MESSAGE, NIF_ICON and NIF_TIP.
+ICON_FLAGS    = 7_u32
+MF_SEPARATOR  = 0x0800_u32
+# TPM_RIGHTBUTTON, TPM_NONOTIFY and TPM_RETURNCMD.
+MENU_FLAGS    = 0x0182_u32
+TIP           = "iytm"
+
+# What was chosen, on the icon or in its menu.
+pub enum TrayAct
+  None
+  Open
+  PlayPause
+  Next
+  Previous
+  Quit
+end
+
+pub class TrayIcon
+  # The menu's texts in the window's language, asked for as it opens: open,
+  # play or pause, next, previous, quit.
+  property texts : Proc(Array(String))
+  property on_act : Proc(TrayAct, Nil)
+  # Whether closing the window hides it, as minimising always does, or ends
+  # the app; asked each time.
+  property close_hides : Proc(Bool)
+
+  def initialize(@win : Kilim::Window::Window)
+    @texts = -> { [] of String }
+    @on_act = ->(_a : TrayAct) { nil }
+    @close_hides = -> { true }
+    @on = false
+    @there = false
+    @quitting = false
+    @taskbar_made = 0_u32
+  end
+
+  # Puts the icon there. Until this is called, handle leaves every message be.
+  pub def open : Nil
+    @on = true
+    {% if flag?(:win32) %}
+      name = wide("TaskbarCreated")
+      @taskbar_made = LibIytmTrayWin.RegisterWindowMessageW(name.to_unsafe)
+    {% end %}
+    add
+    nil
+  end
+
+  # Takes the icon away.
+  pub def close : Nil
+    @on = false
+    {% if flag?(:win32) %}
+      if @there
+        d = data
+        LibIytmTray.Shell_NotifyIconW(NIM_DELETE, pointerof(d))
+      end
+    {% end %}
+    @there = false
+    nil
+  end
+
+  # Ends the app, as closing the window did before there was an icon.
+  pub def quit : Nil
+    @quitting = true
+    {% if flag?(:win32) %}
+      LibIytmTrayWin.PostMessageW(@win.handle, WM_CLOSE, 0_u64, 0_i64)
+    {% end %}
+    nil
+  end
+
+  # A message of the main window; true when it was for the icon, or was to
+  # minimise or close the window and hid it.
+  pub def handle(msg : UInt32, wp : UInt64, lp : Int64) : Bool
+    return false unless @on
+    if msg == TRAY_MSG
+      case lp
+      when WM_LBUTTONUP then @on_act.call(TrayAct::Open)
+      when WM_RBUTTONUP then menu
+      end
+      return true
+    end
+    if @taskbar_made != 0 && msg == @taskbar_made
+      # Explorer started again and has none of the icons it had, or the
+      # screen's scale changed and it still has them.
+      @there = false
+      add
+      # Without one a hidden window could not be reached.
+      @on_act.call(TrayAct::Open) unless @there || @win.visible?
+      return false
+    end
+    # The low four bits of a system command are Windows' own.
+    return put_away if msg == WM_SYSCOMMAND && (wp & 0xFFF0_u64) == SC_MINIMIZE
+    if msg == WM_CLOSE
+      return true if !@quitting && @close_hides.call && put_away
+      close
+    end
+    false
+  end
+
+  # Hides the window, if its icon is there to bring it back.
+  def put_away : Bool
+    add unless @there
+    return false unless @there
+    @win.hide
+    true
+  end
+
+  def add : Nil
+    {% if flag?(:win32) %}
+      d = data
+      # Adding fails for an icon that is there already; changing it does not.
+      @there = LibIytmTray.Shell_NotifyIconW(NIM_ADD, pointerof(d)) != 0 ||
+               LibIytmTray.Shell_NotifyIconW(NIM_MODIFY, pointerof(d)) != 0
+    {% end %}
+    nil
+  end
+
+  {% if flag?(:win32) %}
+  def data : LibIytmTray::IconData
+    d = LibIytmTray::IconData.new
+    d.cb = sizeof(LibIytmTray::IconData).to_u32
+    d.hwnd = @win.handle
+    d.id = 1_u32
+    d.flags = ICON_FLAGS
+    d.message = TRAY_MSG
+    # The window's small icon, which identity's show_icon gave it.
+    d.icon = Pointer(Void).new(LibIytmTrayWin.SendMessageW(@win.handle, WM_GETICON, 0_u64, 0_i64).unsafe_to_u64)
+    tip = StaticArray(UInt16, 128).new(0_u16)
+    wide(TIP).each_with_index { |u, i| tip[i] = u }
+    d.tip = tip
+    d
+  end
+  {% end %}
+
+  def menu : Nil
+    {% if flag?(:win32) %}
+      m = LibIytmTrayWin.CreatePopupMenu
+      return if m.address == 0
+      texts = @texts.call
+      texts.each_with_index do |t, i|
+        # A line before the player's buttons, and one before the way out.
+        LibIytmTrayWin.AppendMenuW(m, MF_SEPARATOR, 0_u64, Pointer(UInt16).new(0_u64)) if i == 1 || i == texts.size - 1
+        text = wide(t)
+        LibIytmTrayWin.AppendMenuW(m, 0_u32, (i + 1).to_u64, text.to_unsafe)
+      end
+      LibIytmTrayWin.SetMenuDefaultItem(m, 1_u32, 0_u32)
+      at = LibIytmIsland::Point.new
+      LibIytmIsland.GetCursorPos(pointerof(at))
+      # In front, and a message after it, or a click elsewhere leaves the menu
+      # open (Microsoft's notes on TrackPopupMenu).
+      LibIytmTrayWin.SetForegroundWindow(@win.handle)
+      got = LibIytmTrayWin.TrackPopupMenu(m, MENU_FLAGS, at.x, at.y, 0, @win.handle, Pointer(Void).new(0_u64))
+      LibIytmTrayWin.PostMessageW(@win.handle, WM_NULL, 0_u64, 0_i64)
+      LibIytmTrayWin.DestroyMenu(m)
+      act = case got
+            when 1 then TrayAct::Open
+            when 2 then TrayAct::PlayPause
+            when 3 then TrayAct::Next
+            when 4 then TrayAct::Previous
+            when 5 then TrayAct::Quit
+            else        TrayAct::None
+            end
+      @on_act.call(act) unless act.none?
+    {% end %}
+    nil
+  end
+end

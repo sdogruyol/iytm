@@ -166,6 +166,9 @@ pub class Library
   property autoplay : Bool = true
   # Songs brought to YouTube's target loudness.
   property normalize : Bool = true
+  # Closing the window hides it to its icon beside the clock (see iytm/tray)
+  # instead of ending iytm.
+  property close_hides : Bool = true
   # Seconds the next song fades in over; 0 plays them back to back.
   property crossfade : Int32 = 0
   # When the island at the top of the screen shows: 0 never (the default), 1 while iytm's
@@ -299,6 +302,9 @@ pub class Library
     end
     if nz = h["normalize"]?
       @normalize = nz.as_bool? != false
+    end
+    if ch = h["close_hides"]?
+      @close_hides = ch.as_bool? != false
     end
     @queue = tracks(h["queue"]?)
     @current = int(h["current"]?, -1)
@@ -443,6 +449,7 @@ pub class Library
     @searches = b.searches
     @autoplay = b.autoplay
     @normalize = b.normalize
+    @close_hides = b.close_hides
     @crossfade = b.crossfade
     @island = b.island
     @lang = b.lang
@@ -495,6 +502,7 @@ pub class Library
       io << %(,\n  "repeat":) << @repeat
       io << %(,\n  "autoplay":) << @autoplay
       io << %(,\n  "normalize":) << @normalize
+      io << %(,\n  "close_hides":) << @close_hides
       io << %(,\n  "crossfade":) << @crossfade
       io << %(,\n  "island":) << @island
       io << %(,\n  "current":) << @current

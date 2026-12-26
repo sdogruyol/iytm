@@ -25,6 +25,7 @@ lib ::LibIytmCopies
   fun SetPropW(hwnd : Void*, name : UInt16*, value : Void*) : Int32
   fun GetPropW(hwnd : Void*, name : UInt16*) : Void*
   fun IsIconic(hwnd : Void*) : Int32
+  fun IsWindowVisible(hwnd : Void*) : Int32
   fun ShowWindowAsync(hwnd : Void*, cmd : Int32) : Int32
   fun SetForegroundWindow(hwnd : Void*) : Int32
 end
@@ -32,6 +33,7 @@ end
 
 # kilim's name for its windows, whatever the app.
 WINDOW_CLASS = "kilim"
+SW_SHOW = 5
 SW_RESTORE = 9
 WAIT_OBJECT_0 = 0
 # The copy that held the mutex ended without giving it back, as iytm does.
@@ -97,10 +99,14 @@ def window(name : Array(UInt16)) : Void*
   none
 end
 
-# To the front, restored if it was minimized; asked for, not waited on, in
-# case that copy hangs.
+# To the front, restored if it was minimized and shown if it was hidden to its
+# icon beside the clock; asked for, not waited on, in case that copy hangs.
 def bring(hwnd : Void*) : Nil
-  LibIytmCopies.ShowWindowAsync(hwnd, SW_RESTORE) if LibIytmCopies.IsIconic(hwnd) != 0
+  if LibIytmCopies.IsIconic(hwnd) != 0
+    LibIytmCopies.ShowWindowAsync(hwnd, SW_RESTORE)
+  elsif LibIytmCopies.IsWindowVisible(hwnd) == 0
+    LibIytmCopies.ShowWindowAsync(hwnd, SW_SHOW)
+  end
   LibIytmCopies.SetForegroundWindow(hwnd)
   nil
 end

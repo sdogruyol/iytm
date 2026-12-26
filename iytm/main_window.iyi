@@ -280,6 +280,10 @@ pub class App
     fade_names = FADES.map { |n| n == 0 ? @tr.t("fade.off") : @tr.t("fade.secs", n.to_s) }
     @fade_box = Kilim.dropdown(fade_names, selected: FADES.index(@lib.crossfade) || 0, on_change: ->(i : Int32) { set_fade(FADES[i]) })
     @fade_holder = Kilim.column([@fade_box] of Widget, sizing: Kilim.fixed(CONTROL_W))
+    @close_label = Text.new("", Ink::Fg, Kilim.fill)
+    @close_desc = Text.new("", Ink::Muted, Kilim.fill)
+    @close_btn = Btn.new("", Look::Normal, -> { toggle_close_hides }, Kilim.fixed(CONTROL_W))
+    @close_btn.set_active(@lib.close_hides)
     @island_label = Text.new("", Ink::Fg, Kilim.fill)
     @island_desc = Text.new("", Ink::Muted, Kilim.fill)
     island_names = ISLAND_MODES.map { |m| @tr.t(island_key(m)) }
@@ -333,6 +337,7 @@ pub class App
       @set_playback,
       setting(@norm_label, @norm_desc, @norm_btn),
       setting(@fade_label, @fade_desc, @fade_holder),
+      setting(@close_label, @close_desc, @close_btn),
       gap(16), @set_look,
       setting(@theme_label, @theme_desc, @theme_holder),
       setting(@island_label, @island_desc, @island_holder),
@@ -684,6 +689,9 @@ pub class App
     @island_label.text = @tr.t("island.label")
     @island_desc.text = @tr.t("island.desc")
     @norm_btn.text = norm_text
+    @close_label.text = @tr.t("close.label")
+    @close_desc.text = @tr.t("close.desc")
+    @close_btn.text = close_text
     @set_playback.text = @tr.t("set.playback")
     @set_look.text = @tr.t("set.look")
     @set_files.text = @tr.t("set.files")
@@ -2469,6 +2477,19 @@ pub class App
     nil
   end
 
+  def close_text : String
+    "♪  " + @tr.t(@lib.close_hides ? "norm.on" : "norm.off")
+  end
+
+  # Whether closing the window hides it or ends iytm; kept in the library.
+  def toggle_close_hides : Nil
+    @lib.close_hides = !@lib.close_hides
+    @close_btn.set_active(@lib.close_hides)
+    @close_btn.text = close_text
+    @dirty = true
+    nil
+  end
+
   def clear_history : Nil
     return if @lib.history.empty?
     if u = @ui
@@ -2587,6 +2608,7 @@ pub class App
     @player.normalize(@lib.normalize)
     @player.crossfade(@lib.crossfade)
     @norm_btn.set_active(@lib.normalize)
+    @close_btn.set_active(@lib.close_hides)
     @autoplay_btn.set_active(@lib.autoplay)
     stop_radio unless @lib.autoplay || @radio_started
     apply_theme
