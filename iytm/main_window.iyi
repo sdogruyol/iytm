@@ -287,13 +287,13 @@ pub class App
     @island_holder = Kilim.column([@island_box] of Widget, sizing: Kilim.fixed(CONTROL_W))
     @lib_file_label = Text.new("", Ink::Fg, Kilim.fill)
     @lib_file_desc = Text.new("", Ink::Muted, Kilim.fill)
-    @lib_file_btn = Btn.new("", Look::Normal, -> { open_path(File.dirname(@lib.file_path)) }, Kilim.fixed(CONTROL_W))
+    @lib_file_btn = Btn.new("", Look::Normal, -> { open_path(File.dirname(@lib.file_path)) }, Kilim.fixed(CONTROL_W), icon: "folder")
     @backup_label = Text.new("", Ink::Fg, Kilim.fill)
     @backup_desc = Text.new("", Ink::Muted, Kilim.fill)
-    @backup_btn = Btn.new("", Look::Normal, -> { back_up }, Kilim.fixed(CONTROL_W))
+    @backup_btn = Btn.new("", Look::Normal, -> { back_up }, Kilim.fixed(CONTROL_W), icon: "save")
     @restore_label = Text.new("", Ink::Fg, Kilim.fill)
     @restore_desc = Text.new("", Ink::Muted, Kilim.fill)
-    @restore_btn = Btn.new("", Look::Normal, -> { choose_backup }, Kilim.fixed(CONTROL_W))
+    @restore_btn = Btn.new("", Look::Normal, -> { choose_backup }, Kilim.fixed(CONTROL_W), icon: "refresh")
     @set_playback = Text.new("", Ink::Fg)
     @set_playback.font = Font.new(SECTION_SIZE, true)
     @set_look = Text.new("", Ink::Fg)
@@ -374,12 +374,12 @@ pub class App
     @head_cover = Cover.new(96_f32)
     @head_col = Kilim.column([] of Widget, spacing: 4_f32, sizing: Kilim.fill)
     @header = Kilim.row([] of Widget, spacing: 14_f32)
-    @shuffle_btn = Btn.new("", Look::Normal, -> { play_shuffled })
-    @copy_lyrics_btn = Btn.new("", Look::Normal, -> { copy_lyrics })
+    @shuffle_btn = Btn.new("", Look::Normal, -> { play_shuffled }, icon: "shuffle")
+    @copy_lyrics_btn = Btn.new("", Look::Normal, -> { copy_lyrics }, icon: "copy")
     @albums_btn = Btn.new("", Look::Normal, -> { releases_menu(false) })
     @singles_btn = Btn.new("", Look::Normal, -> { releases_menu(true) })
     @to_artist_btn = Btn.new("", Look::Normal, -> { open_page(View::Artist, @page_artist_id, @page_artist) })
-    @refresh_home_btn = Btn.new("", Look::Normal, -> { load_home })
+    @refresh_home_btn = Btn.new("", Look::Normal, -> { load_home }, icon: "refresh")
     @save_list_btn = Btn.new("", Look::Normal, -> { save_list })
     # Songs, artists, albums or playlists: what the search is for.
     @kind_btns = Iytm::Search::KINDS.map do |k|
@@ -439,7 +439,7 @@ pub class App
     @queue_list.on_activate = ->(i : Int32) { play_queued(i); nil }
     @queue_list.on_context = ->(i : Int32, x : Float32, y : Float32) { queue_menu(i, x, y); nil }
     @queue_list.on_select = ->(i : Int32) { update_queue_buttons; nil }
-    @autoplay_btn = Btn.new("", Look::Flat, -> { toggle_autoplay })
+    @autoplay_btn = Btn.new("", Look::Flat, -> { toggle_autoplay }, icon: "autoplay")
     @autoplay_btn.set_active(@lib.autoplay)
     @autoplay_hint = Text.new("", Ink::Muted, Kilim.fill)
     @q_play = Btn.new("", Look::Normal, -> { play_queued_selected })
@@ -672,7 +672,7 @@ pub class App
   def apply_texts : Nil
     @nav_search.text = @tr.t("nav.search")
     @nav_home.text = @tr.t("nav.home")
-    @refresh_home_btn.text = "↻  " + @tr.t("home.refresh")
+    @refresh_home_btn.text = @tr.t("home.refresh")
     @save_list_btn.text = "+  " + @tr.t("list.save")
     @kind_btns.each_with_index { |b, i| b.text = @tr.t("kind.#{Iytm::Search::KINDS[i]}") }
     @nav_liked.text = @tr.t("nav.liked")
@@ -693,13 +693,13 @@ pub class App
     @lang_desc.text = @tr.t("lang.desc")
     @lib_file_label.text = @tr.t("set.library")
     @lib_file_desc.text = windows_path(@lib.file_path)
-    @lib_file_btn.text = "📂  " + @tr.t("set.open")
+    @lib_file_btn.text = @tr.t("set.open")
     @backup_label.text = @tr.t("set.backup")
     @backup_desc.text = @tr.t("set.backup_desc")
-    @backup_btn.text = "💾  " + @tr.t("set.backup_btn")
+    @backup_btn.text = @tr.t("set.backup_btn")
     @restore_label.text = @tr.t("set.restore")
     @restore_desc.text = @tr.t("set.restore_desc")
-    @restore_btn.text = "↺  " + @tr.t("set.restore_btn")
+    @restore_btn.text = @tr.t("set.restore_btn")
     @about_text.text = "iytm #{VERSION}"
     @about_desc.text = @tr.t("set.about_desc")
     @about_btn.text = "↗  GitHub"
@@ -710,8 +710,8 @@ pub class App
     @listen_card.texts = CardTexts.new(@tr.t("side.listening"), @tr.t("side.idle"), @tr.t("side.week"), @tr.t("side.min"),
       @tr.t("side.low"), @tr.t("side.high"), @tr.t("side.days"))
     update_side
-    @shuffle_btn.text = "⤮  " + @tr.t("pl.shuffle")
-    @copy_lyrics_btn.text = "⧉  " + @tr.t("lyrics.copy")
+    @shuffle_btn.text = @tr.t("pl.shuffle")
+    @copy_lyrics_btn.text = @tr.t("lyrics.copy")
     @albums_btn.text = @tr.t("artist.albums") + "  ▾"
     @singles_btn.text = @tr.t("artist.singles") + "  ▾"
     @q_to_pl.text = @tr.t("queue.save_as")

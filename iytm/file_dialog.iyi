@@ -6,6 +6,7 @@
 # PICK: that one shows the dialog over iytm's window, prints the path chosen
 # and ends.
 
+{% if flag?(:win32) %}
 @[Unsafe("calls the shell's file dialogs through their COM vtables, and kernel32 and user32 on handles")]
 module iytm/file_dialog
 
@@ -193,3 +194,70 @@ def end_with(owner : Void*) : Nil
   end
   nil
 end
+{% else %}
+# File dialogs on Linux through `zenity`, run in its own process so the
+# window never blocks.
+module iytm/file_dialog
+
+import std/process::{Process, ProcessResult, ProcessError}
+import github.com/tuntii/kilim
+
+# A dialog to show.
+pub struct Wanted
+  # To write a file, or to read one.
+  getter saving : Bool
+  getter title : String
+  # What the files are, and the name offered for a new one.
+  getter kind : String
+  getter name : String
+
+  def initialize(@saving : Bool, @title : String, @kind : String, @name : String = "")
+  end
+end
+
+# No dialog could be shown, and why.
+pub struct NoDialog
+  getter why : String
+
+  def initialize(@why : String)
+  end
+end
+
+# Unused on Linux; kept for signature parity with Windows.
+pub def owner(win : Kilim::Window::Window) : UInt64
+  0_u64
+end
+
+pub def usable(owner : UInt64) : Nil
+  nil
+end
+
+# The path chosen in dialog *w*; nil when cancelled without one.
+pub def choose(w : Wanted, owner : UInt64) : String | NoDialog | Nil
+  args = ["--file-selection", "--title=#{w.title}", "--file-filter=#{w.kind} | *.json"]
+  if w.saving
+    args << "--save"
+    args << "--confirm-overwrite"
+    args << "--filename=#{w.name}" unless w.name.empty?
+  end
+  got = Process.run("zenity", args, capture: true)
+  case got
+  in ProcessResult
+    return nil if got.exit_code == 1
+    return NoDialog.new("zenity exit code #{got.exit_code}") unless got.exit_code == 0
+    said = got.stdout.chomp
+    said.empty? ? nil : said
+  in ProcessError then NoDialog.new(got.message)
+  in Cancelled    then nil
+  end
+end
+
+# Linux spawns `zenity` directly rather than re-execing iytm itself.
+pub def picking? : Bool
+  false
+end
+
+pub def pick : Int32
+  0
+end
+{% end %}

@@ -431,12 +431,14 @@ pub class IslandWindow
   # A frameless popup above other windows, with no taskbar button, that a
   # click does not bring to the front; it stays layered (see-through).
   def restyle : Nil
+    {% if flag?(:win32) %}
     h = @win.handle
     LibIytmIsland.SetWindowLongPtrW(h, GWL_STYLE, WS_POPUP)
     ex = LibIytmIsland.GetWindowLongPtrW(h, GWL_EXSTYLE)
     ex = (ex | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) & ~WS_EX_APPWINDOW
     LibIytmIsland.SetWindowLongPtrW(h, GWL_EXSTYLE, ex)
     LibIytmIsland.SetWindowPos(h, topmost, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED)
+    {% end %}
     nil
   end
 
@@ -478,21 +480,31 @@ pub class IslandWindow
 
   # Something it shows changed, as a cover that came in.
   pub def repaint : Nil
+    {% if flag?(:win32) %}
     LibWin.InvalidateRect(@win.handle, Pointer(LibWin::RectI).new(0_u64), 0) if @shown
+    {% end %}
     nil
   end
 
   # Whether iytm's own window is the one in front, not minimized.
   def main_front? : Bool
+    {% if flag?(:win32) %}
     h = @main.handle
     LibIytmIsland.GetForegroundWindow.address == h.address && LibIytmIsland.IsIconic(h) == 0
+    {% else %}
+    false
+    {% end %}
   end
 
   # Whether a full-screen app (a game, a video) or a presentation is in front.
   pub def full_screen? : Bool
+    {% if flag?(:win32) %}
     state = 0
     return false unless LibIytmNotify.SHQueryUserNotificationState(pointerof(state)) == 0
     state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE
+    {% else %}
+    false
+    {% end %}
   end
 
   # On its timers: shows or hides it, follows the pointer, moves it open or
@@ -568,14 +580,19 @@ pub class IslandWindow
   end
 
   def pointer_inside? : Bool
+    {% if flag?(:win32) %}
     # The island itself, not the shadow's room around it.
     pt = LibIytmIsland::Point.new
     return false if LibIytmIsland.GetCursorPos(pointerof(pt)) == 0
     x, y, w, h = @placed
     pt.x >= x && pt.x < x + w && pt.y >= y && pt.y < y + h
+    {% else %}
+    false
+    {% end %}
   end
 
   def show : Nil
+    {% if flag?(:win32) %}
     @shown = true
     @open_p = 0.0
     @inside_since = nil
@@ -584,13 +601,16 @@ pub class IslandWindow
     place
     LibIytmIsland.ShowWindow(@win.handle, SW_SHOWNOACTIVATE)
     LibIytmIsland.SetWindowPos(@win.handle, topmost, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+    {% end %}
     nil
   end
 
   def hide : Nil
     @shown = false
     @peek_until = nil
+    {% if flag?(:win32) %}
     LibIytmIsland.ShowWindow(@win.handle, SW_HIDE)
+    {% end %}
     nil
   end
 
@@ -603,6 +623,7 @@ pub class IslandWindow
   # At the top middle of the work area of the main window's screen, the size
   # open_p gives: springing open, easing closed.
   def place : Nil
+    {% if flag?(:win32) %}
     e = @opening ? spring(@open_p) : ease(@open_p)
     w = mix(CLOSED_W, OPEN_W, e)
     h = mix(CLOSED_H, OPEN_H, e)
@@ -625,14 +646,17 @@ pub class IslandWindow
     above = (ABOVE * d).round.to_i
     below = (BELOW * d).round.to_i
     LibIytmIsland.SetWindowPos(@win.handle, topmost, x - sx, y - above, pw + 2 * sx, ph + above + below, SWP_NOACTIVATE)
+    {% end %}
     nil
   end
 
   # Brings iytm's window to the front, restored if it was minimized.
   pub def bring_main : Nil
+    {% if flag?(:win32) %}
     h = @main.handle
     LibIytmIsland.ShowWindow(h, SW_RESTORE) if LibIytmIsland.IsIconic(h) != 0
     LibIytmIsland.SetForegroundWindow(h)
+    {% end %}
     nil
   end
 

@@ -910,13 +910,14 @@ pub class NameDialog < Box
     @field = SearchBox.new(placeholder, text, on_submit: ->(s : String) { done.call(s); nil })
     @field.sizing = Sizing.fixed(320_f32)
     @field.select_all
+    field_row = Box.new(Axis::Row, [@field] of Widget)
     cancel = Btn.new(cancel_text, Look::Normal, -> { done.call(nil); nil })
     ok = Btn.new(ok_text, Look::Primary, -> { done.call(@field.text); nil })
     spacer = Box.new(Axis::Row, [] of Widget, sizing: Sizing.fill)
     buttons = Box.new(Axis::Row, [spacer, cancel, ok] of Widget, spacing: 8_f32)
     heading = Text.new(title, Ink::Fg)
     heading.bold = true
-    super(Axis::Column, [heading, @field, buttons] of Widget, 18_f32, 14_f32)
+    super(Axis::Column, [heading, field_row, buttons] of Widget, 18_f32, 14_f32)
   end
 
   pub def draw(c : Canvas) : Nil
