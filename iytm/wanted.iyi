@@ -1,0 +1,25 @@
+# A file dialog to show, and what is said when there is none: what
+# iytm/file_dialog and iytm/mac/file_dialog are asked and answer.
+
+module iytm/wanted
+
+# A dialog to show.
+pub struct Wanted
+  # To write a file, or to read one.
+  getter saving : Bool
+  getter title : String
+  # What the files are, and the name offered for a new one.
+  getter kind : String
+  getter name : String
+
+  def initialize(@saving : Bool, @title : String, @kind : String, @name : String = "")
+  end
+end
+
+# No dialog could be shown, and why.
+pub struct NoDialog
+  getter why : String
+
+  def initialize(@why : String)
+  end
+end

@@ -110,13 +110,17 @@ pub def panel_url(thumb : String) : String
 end
 
 # Where covers are kept: beside IYTM_DATA's file when it is set (the
-# self-tests), else under %LOCALAPPDATA%.
+# self-tests), else under %LOCALAPPDATA%, on a Mac in the user's caches.
 pub def cache_dir : String
   if p = Program.env("IYTM_DATA")
     return "#{File.dirname(p)}/covers"
   end
-  base = Program.env("LOCALAPPDATA") || Program.env("HOME") || "."
-  "#{base}/iytm/covers"
+  {% if flag?(:darwin) %}
+    "#{Program.env("HOME") || "."}/Library/Caches/iytm/covers"
+  {% else %}
+    base = Program.env("LOCALAPPDATA") || Program.env("HOME") || "."
+    "#{base}/iytm/covers"
+  {% end %}
 end
 
 # The cover's file name: an FNV-1a hash of its address.

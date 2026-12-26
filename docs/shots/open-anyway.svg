@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1640 470" width="1640" height="470" role="img" aria-label="First Done, then Open Anyway in System Settings">
+  <g fill="#fff" font-family="-apple-system, system-ui, 'Helvetica Neue', 'Segoe UI', Arial, sans-serif">
+  <g transform="translate(0 0)">
+    <rect width="800" height="470" rx="14" fill="#2b2b30"/>
+    <text x="44" y="82" font-size="42" font-weight="600">“iytm” Not Opened</text>
+    <g font-size="25">
+      <text x="44" y="146">Apple could not verify “iytm” is free of malware that may</text>
+      <text x="44" y="180">harm your Mac or compromise your privacy.</text>
+      <rect x="44" y="372" width="342" height="60" rx="30" fill="#55555c"/>
+      <text x="215" y="411" text-anchor="middle" font-weight="600">Move to Trash</text>
+      <rect x="414" y="372" width="342" height="60" rx="30" fill="#0a6cff"/>
+      <text x="585" y="411" text-anchor="middle" font-weight="600">Done</text>
+      <rect x="397" y="355" width="376" height="94" rx="47" fill="none" stroke="#fbbf24" stroke-width="7"/>
+      <circle cx="411" cy="357" r="27" fill="#fbbf24"/>
+      <text x="411" y="368" text-anchor="middle" font-size="32" font-weight="700" fill="#1f2937">1</text>
+    </g>
+  </g>
+  <g transform="translate(840 0)">
+    <rect width="800" height="470" rx="14" fill="#2b2b30"/>
+    <text x="44" y="82" font-size="42" font-weight="600">Privacy &amp; Security</text>
+    <g font-size="25">
+      <text x="44" y="136" fill-opacity="0.7">System Settings, near the bottom of the page</text>
+      <text x="44" y="204" font-size="28" font-weight="600">Security</text>
+      <rect x="44" y="232" width="712" height="150" rx="16" fill="#3a3a40"/>
+      <text x="72" y="299">“iytm” was blocked to</text>
+      <text x="72" y="333">protect your Mac.</text>
+      <rect x="520" y="279" width="208" height="56" rx="28" fill="#5f5f67"/>
+      <text x="624" y="316" text-anchor="middle" font-weight="600">Open Anyway</text>
+      <rect x="502" y="261" width="244" height="92" rx="46" fill="none" stroke="#fbbf24" stroke-width="7"/>
+      <circle cx="516" cy="263" r="27" fill="#fbbf24"/>
+      <text x="516" y="274" text-anchor="middle" font-size="32" font-weight="700" fill="#1f2937">2</text>
+    </g>
+  </g>
+  </g>
+</svg>

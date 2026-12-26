@@ -1,4 +1,6 @@
 *.exe
+*.app/
+iytm-mac.zip*
 *.pdb
 *.bmp
 *.webm

@@ -31,6 +31,9 @@ end
 pub def console? : Bool
   {% if flag?(:win32) %}
     LibIytmWindowApp.GetConsoleWindow.address != 0
+  {% elsif flag?(:darwin) %}
+    # A Mac app is never given a terminal.
+    false
   {% else %}
     true
   {% end %}

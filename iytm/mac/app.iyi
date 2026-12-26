@@ -1,0 +1,159 @@
+# iytm as a Mac app, beside its window: the menu bar, being asked to quit or
+# to show itself, whether its window can be seen, and swipes to the side.
+# All of it is for the window's thread.
+
+@[Unsafe("gives AppKit a menu, a delegate and an event monitor, and reads its locale")]
+module iytm/mac/app
+
+import github.com/tuntii/kilim
+import github.com/tuntii/kilim/kilim/cocoa::*
+import iytm/lang::{I18n}
+import iytm/mac/objc::*
+import iytm/mac/one_copy::{SHOW, name_of}
+import iytm/mac/pill
+
+# The icon in the Dock when iytm runs outside its bundle, as from `iyi run`.
+ICON = {{ read_file("#{__DIR__}/../../assets/icon.png") }}
+
+MOD_COMMAND = 1_u64 << 20
+MOD_OPTION  = 1_u64 << 19
+# NSEventMaskScrollWheel
+WHEEL_MASK = 1_u64 << 22
+# NSWindowOcclusionStateVisible
+SEEN = 1_i64 << 1
+# NSTerminateNow
+TERMINATE_NOW = 1_i64
+
+# What the app does when AppKit calls.
+class Hooks
+  property window : Kilim::Window::Window? = nil
+  property on_quit : (-> Nil)? = nil
+  property on_swipe : Proc(Float32, Float32, Float32, Bool, Bool)? = nil
+  property lang : String = ""
+end
+
+HOOKS = Hooks.new
+
+# Sets iytm up on *win*, on the library at *path*. *on_quit* runs when the
+# user, or the Mac shutting down, ends iytm by other ways than its window;
+# *on_swipe* with the place of a swipe to the side, its length and whether that
+# is in notches of a wheel or in points, and answers whether it took it.
+pub def open(win : Kilim::Window::Window, path : String, on_quit : -> Nil, on_swipe : Proc(Float32, Float32, Float32, Bool, Bool)) : Nil
+  HOOKS.window = win
+  HOOKS.on_quit = on_quit
+  HOOKS.on_swipe = on_swipe
+  delegate = object("IytmDelegate", [
+    {"applicationShouldTerminate:", imp(->(o : Void*, s : Void*, a : Void*) { quitting; TERMINATE_NOW }), "Q@:@"},
+    {"applicationShouldHandleReopen:hasVisibleWindows:", imp(->(o : Void*, s : Void*, a : Void*, v : Bool) { front; false }), "B@:@B"},
+    {"show:", imp(->(o : Void*, s : Void*, n : Void*) { front; nil }), "v@:@"},
+  ])
+  send(ns_app, "setDelegate:", delegate)
+  # NSNotificationSuspensionBehaviorDeliverImmediately: also while hidden.
+  msg(Proc(Void*, Void*, Void*, Void*, Void*, Void*, UInt64, Nil)).call(send(cls("NSDistributedNotificationCenter"), "defaultCenter"),
+    sel("addObserver:selector:name:object:suspensionBehavior:"), delegate, sel("show:"), nsstring(SHOW), nsstring(name_of(path)), 4_u64)
+  # Answers the event as a number: kilim calls procs from two pointers to one on
+  # other threads, and the compiler would take this for one of those.
+  wheel = block(imp(->(b : Void*, e : Void*) { wheeled(e).address }), null)
+  msg(Proc(Void*, Void*, UInt64, Void*, Void*)).call(cls("NSEvent"), sel("addLocalMonitorForEventsMatchingMask:handler:"), WHEEL_MASK, wheel)
+  show_icon
+  nil
+end
+
+def quitting : Nil
+  if f = HOOKS.on_quit
+    f.call
+  end
+  nil
+end
+
+def front : Nil
+  if w = HOOKS.window
+    Iytm::Mac::Pill.bring(w)
+  end
+  nil
+end
+
+# A bundle's icon is in its Info.plist.
+def show_icon : Nil
+  return unless send(send(cls("NSBundle"), "mainBundle"), "bundleIdentifier").address == 0
+  data = LibMac.CFDataCreate(null, ICON.to_unsafe, ICON.bytesize.to_i64)
+  image = send(send(cls("NSImage"), "alloc"), "initWithData:", data)
+  LibMac.CFRelease(data)
+  send(ns_app, "setApplicationIconImage:", image) unless image.address == 0
+  nil
+end
+
+# A turn of the wheel before the window gets it: one to the side (a swipe on a
+# trackpad, or the wheel with Shift held, which the Mac turns sideways) is
+# offered to on_swipe. Answers the event for the window to have, or null.
+def wheeled(e : Void*) : Void*
+  w = HOOKS.window
+  f = HOOKS.on_swipe
+  return e if w.nil? || f.nil? || send(e, "window").address != w.handle.address
+  dx = send_f64(e, "scrollingDeltaX")
+  return e if dx.abs <= send_f64(e, "scrollingDeltaY").abs
+  x, y = w.position(e)
+  # Up or down it never goes: kilim would drop it anyway.
+  f.call(x, y, dx.to_f32, !ask(e, "hasPreciseScrollingDeltas"))
+  null
+end
+
+# Whether nothing of iytm's window can be seen: minimised, hidden, on another
+# desktop or wholly behind others.
+pub def out_of_sight?(win : Kilim::Window::Window) : Bool
+  send_i64(win.handle, "occlusionState") & SEEN == 0
+end
+
+# The country the Mac is set to, as two letters ("TR", "US"); TR when it says
+# none.
+pub def region : String
+  name = from_nsstring(send(send(cls("NSLocale"), "currentLocale"), "countryCode"))
+  name.size == 2 && name.chars.all?(&.ascii_uppercase?) ? name : "TR"
+end
+
+# The menu bar in the window's language; made anew when that has changed.
+pub def menu(tr : I18n) : Nil
+  return if tr.lang == HOOKS.lang
+  HOOKS.lang = tr.lang
+  bar = made("NSMenu")
+  app = submenu(bar, "iytm")
+  item(app, tr.t("menu.about"), "orderFrontStandardAboutPanel:", "")
+  line(app)
+  item(app, tr.t("menu.hide"), "hide:", "h")
+  item(app, tr.t("menu.hide_others"), "hideOtherApplications:", "h", MOD_COMMAND | MOD_OPTION)
+  item(app, tr.t("menu.show_all"), "unhideAllApplications:", "")
+  line(app)
+  item(app, tr.t("menu.quit"), "terminate:", "q")
+  window = submenu(bar, tr.t("menu.window"))
+  item(window, tr.t("menu.minimise"), "performMiniaturize:", "m")
+  item(window, tr.t("menu.zoom"), "performZoom:", "")
+  line(window)
+  item(window, tr.t("menu.close"), "performClose:", "w")
+  send(ns_app, "setMainMenu:", bar)
+  send(ns_app, "setWindowsMenu:", window)
+  nil
+end
+
+def made(kind : String) : Void*
+  send(send(send(cls(kind), "alloc"), "init"), "autorelease")
+end
+
+def submenu(bar : Void*, title : String) : Void*
+  holder = made("NSMenuItem")
+  menu = made("NSMenu")
+  send(menu, "setTitle:", nsstring(title))
+  send(holder, "setSubmenu:", menu)
+  send(bar, "addItem:", holder)
+  menu
+end
+
+def item(menu : Void*, title : String, action : String, key : String, mods : UInt64 = MOD_COMMAND) : Nil
+  i = msg(Proc(Void*, Void*, Void*, Void*, Void*, Void*)).call(menu, sel("addItemWithTitle:action:keyEquivalent:"), nsstring(title), sel(action), nsstring(key))
+  msg(Proc(Void*, Void*, UInt64, Nil)).call(i, sel("setKeyEquivalentModifierMask:"), mods)
+  nil
+end
+
+def line(menu : Void*) : Nil
+  send(menu, "addItem:", send(cls("NSMenuItem"), "separatorItem"))
+  nil
+end

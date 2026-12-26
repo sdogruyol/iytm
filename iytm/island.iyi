@@ -13,7 +13,8 @@
 # messages come through the main window's loop (one thread's queue), and it
 # is drawn on WM_PAINT, which InvalidateRect asks for. It runs on the main
 # window's timers: 30 times a second while it shows, 60 while it moves, and
-# not at all while it is hidden.
+# not at all while it is hidden. On a Mac the window is a panel, made and
+# placed by iytm/mac/pill.
 
 @[Unsafe("binds user32 and shell32 calls that restyle, place and show the island's window by its handle, and read the pointer and the foreground window")]
 module iytm/island
@@ -34,6 +35,9 @@ import iytm/ui::{draw_cover}
 import iytm/music::{clock}
 import iytm/lyrics::{Line}
 import iytm/icons
+{% if flag?(:darwin) %}
+import iytm/mac/pill
+{% end %}
 
 {% if flag?(:win32) %}
 @[Link("user32")]
@@ -431,12 +435,16 @@ pub class IslandWindow
   # A frameless popup above other windows, with no taskbar button, that a
   # click does not bring to the front; it stays layered (see-through).
   def restyle : Nil
-    h = @win.handle
-    LibIytmIsland.SetWindowLongPtrW(h, GWL_STYLE, WS_POPUP)
-    ex = LibIytmIsland.GetWindowLongPtrW(h, GWL_EXSTYLE)
-    ex = (ex | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) & ~WS_EX_APPWINDOW
-    LibIytmIsland.SetWindowLongPtrW(h, GWL_EXSTYLE, ex)
-    LibIytmIsland.SetWindowPos(h, topmost, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED)
+    {% if flag?(:darwin) %}
+      Iytm::Mac::Pill.make_panel(@win)
+    {% else %}
+      h = @win.handle
+      LibIytmIsland.SetWindowLongPtrW(h, GWL_STYLE, WS_POPUP)
+      ex = LibIytmIsland.GetWindowLongPtrW(h, GWL_EXSTYLE)
+      ex = (ex | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) & ~WS_EX_APPWINDOW
+      LibIytmIsland.SetWindowLongPtrW(h, GWL_EXSTYLE, ex)
+      LibIytmIsland.SetWindowPos(h, topmost, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED)
+    {% end %}
     nil
   end
 
@@ -478,21 +486,42 @@ pub class IslandWindow
 
   # Something it shows changed, as a cover that came in.
   pub def repaint : Nil
-    LibWin.InvalidateRect(@win.handle, Pointer(LibWin::RectI).new(0_u64), 0) if @shown
+    {% if flag?(:darwin) %}
+      Iytm::Mac::Pill.redraw(@win) if @shown
+    {% else %}
+      LibWin.InvalidateRect(@win.handle, Pointer(LibWin::RectI).new(0_u64), 0) if @shown
+    {% end %}
+    nil
+  end
+
+  # The island as it is drawn, into the BMP file at *path*.
+  pub def screenshot(path : String) : Nil
+    {% if flag?(:darwin) %}
+      Iytm::Mac::Pill.clear(@win)
+    {% end %}
+    @win.screenshot(path)
     nil
   end
 
   # Whether iytm's own window is the one in front, not minimized.
   def main_front? : Bool
-    h = @main.handle
-    LibIytmIsland.GetForegroundWindow.address == h.address && LibIytmIsland.IsIconic(h) == 0
+    {% if flag?(:darwin) %}
+      Iytm::Mac::Pill.front?(@main)
+    {% else %}
+      h = @main.handle
+      LibIytmIsland.GetForegroundWindow.address == h.address && LibIytmIsland.IsIconic(h) == 0
+    {% end %}
   end
 
   # Whether a full-screen app (a game, a video) or a presentation is in front.
   pub def full_screen? : Bool
-    state = 0
-    return false unless LibIytmNotify.SHQueryUserNotificationState(pointerof(state)) == 0
-    state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE
+    {% if flag?(:darwin) %}
+      Iytm::Mac::Pill.full_screen?(@main)
+    {% else %}
+      state = 0
+      return false unless LibIytmNotify.SHQueryUserNotificationState(pointerof(state)) == 0
+      state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE
+    {% end %}
   end
 
   # On its timers: shows or hides it, follows the pointer, moves it open or
@@ -569,10 +598,22 @@ pub class IslandWindow
 
   def pointer_inside? : Bool
     # The island itself, not the shadow's room around it.
-    pt = LibIytmIsland::Point.new
-    return false if LibIytmIsland.GetCursorPos(pointerof(pt)) == 0
-    x, y, w, h = @placed
-    pt.x >= x && pt.x < x + w && pt.y >= y && pt.y < y + h
+    {% if flag?(:darwin) %}
+      at = Iytm::Mac::Pill.pointer
+      # In the pixels it was placed by.
+      a = area
+      return false if a.nil?
+      d = a[3]
+      px = at[0] * d
+      py = at[1] * d
+      x, y, w, h = @placed
+      px >= x && px < x + w && py >= y && py < y + h
+    {% else %}
+      pt = LibIytmIsland::Point.new
+      return false if LibIytmIsland.GetCursorPos(pointerof(pt)) == 0
+      x, y, w, h = @placed
+      pt.x >= x && pt.x < x + w && pt.y >= y && pt.y < y + h
+    {% end %}
   end
 
   def show : Nil
@@ -582,15 +623,23 @@ pub class IslandWindow
     @inside_last = nil
     @placed = {0, 0, 0, 0}
     place
-    LibIytmIsland.ShowWindow(@win.handle, SW_SHOWNOACTIVATE)
-    LibIytmIsland.SetWindowPos(@win.handle, topmost, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+    {% if flag?(:darwin) %}
+      Iytm::Mac::Pill.show(@win)
+    {% else %}
+      LibIytmIsland.ShowWindow(@win.handle, SW_SHOWNOACTIVATE)
+      LibIytmIsland.SetWindowPos(@win.handle, topmost, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+    {% end %}
     nil
   end
 
   def hide : Nil
     @shown = false
     @peek_until = nil
-    LibIytmIsland.ShowWindow(@win.handle, SW_HIDE)
+    {% if flag?(:darwin) %}
+      Iytm::Mac::Pill.hide(@win)
+    {% else %}
+      LibIytmIsland.ShowWindow(@win.handle, SW_HIDE)
+    {% end %}
     nil
   end
 
@@ -606,33 +655,55 @@ pub class IslandWindow
     e = @opening ? spring(@open_p) : ease(@open_p)
     w = mix(CLOSED_W, OPEN_W, e)
     h = mix(CLOSED_H, OPEN_H, e)
-    dpi = LibIytmIsland.GetDpiForWindow(@main.handle).to_i32
-    dpi = 96 if dpi <= 0
-    d = dpi / 96_f32
-    info = LibWin::MonitorInfo.new
-    info.cb_size = sizeof(LibWin::MonitorInfo).to_u32
-    mon = LibIytmIsland.MonitorFromWindow(@main.handle, MONITOR_DEFAULTTONEAREST)
-    return if LibWin.GetMonitorInfoW(mon, pointerof(info)) == 0
-    work = info.work
+    at = area
+    return if at.nil?
+    left, top, right, d = at
     pw = (w * d).round.to_i
     ph = (h * d).round.to_i
-    x = work.left + (work.right - work.left - pw) // 2
-    y = work.top + (TOP * d).round.to_i
+    x = left + (right - left - pw) // 2
+    y = top + (TOP * d).round.to_i
     want = {x, y, pw, ph}
     return if want == @placed
     @placed = want
     sx = (SIDE * d).round.to_i
     above = (ABOVE * d).round.to_i
     below = (BELOW * d).round.to_i
-    LibIytmIsland.SetWindowPos(@win.handle, topmost, x - sx, y - above, pw + 2 * sx, ph + above + below, SWP_NOACTIVATE)
+    {% if flag?(:darwin) %}
+      Iytm::Mac::Pill.place(@win, (x - sx) / d.to_f64, (y - above) / d.to_f64, (pw + 2 * sx) / d.to_f64, (ph + above + below) / d.to_f64)
+    {% else %}
+      LibIytmIsland.SetWindowPos(@win.handle, topmost, x - sx, y - above, pw + 2 * sx, ph + above + below, SWP_NOACTIVATE)
+    {% end %}
     nil
+  end
+
+  # The work area of the main window's screen: its left, top and right in
+  # pixels, and the pixels in a logical unit; nil when there is no screen.
+  def area : Tuple(Int32, Int32, Int32, Float32)?
+    {% if flag?(:darwin) %}
+      a = Iytm::Mac::Pill.work_area(@main)
+      return nil if a.nil?
+      d = a.density
+      {(a.x * d).round.to_i, (a.y * d).round.to_i, ((a.x + a.w) * d).round.to_i, d}
+    {% else %}
+      dpi = LibIytmIsland.GetDpiForWindow(@main.handle).to_i32
+      dpi = 96 if dpi <= 0
+      info = LibWin::MonitorInfo.new
+      info.cb_size = sizeof(LibWin::MonitorInfo).to_u32
+      mon = LibIytmIsland.MonitorFromWindow(@main.handle, MONITOR_DEFAULTTONEAREST)
+      return nil if LibWin.GetMonitorInfoW(mon, pointerof(info)) == 0
+      {info.work.left, info.work.top, info.work.right, dpi / 96_f32}
+    {% end %}
   end
 
   # Brings iytm's window to the front, restored if it was minimized.
   pub def bring_main : Nil
-    h = @main.handle
-    LibIytmIsland.ShowWindow(h, SW_RESTORE) if LibIytmIsland.IsIconic(h) != 0
-    LibIytmIsland.SetForegroundWindow(h)
+    {% if flag?(:darwin) %}
+      Iytm::Mac::Pill.bring(@main)
+    {% else %}
+      h = @main.handle
+      LibIytmIsland.ShowWindow(h, SW_RESTORE) if LibIytmIsland.IsIconic(h) != 0
+      LibIytmIsland.SetForegroundWindow(h)
+    {% end %}
     nil
   end
 

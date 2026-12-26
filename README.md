@@ -4,23 +4,25 @@
 
 # iytm
 
-### The unofficial YouTube Music app for Windows.<br>5 MB on disk, 50 MB in memory, 100% iyi.
+### The unofficial YouTube Music app for Windows and macOS.<br>5 MB on Windows, 6 MB on a Mac, 100% iyi.
 
-**No Google sign-in, no account. Your likes, playlists and history stay on your PC.**
+**No Google sign-in, no account. Your likes, playlists and history stay on your computer.**
 
-One exe with no browser inside, written in [iyi](https://iyi.dev), which is also Turkish for *good*.
+One small app with no browser inside, written in [iyi](https://iyi.dev), which is also Turkish for *good*.
 
-<a href="https://github.com/sdogruyol/iytm/releases/latest/download/iytm.exe"><img src="assets/get.svg" width="330" alt="Download iytm.exe for Windows"></a>
+<a href="https://github.com/sdogruyol/iytm/releases/latest/download/iytm.exe"><img src="assets/get.svg" width="330" alt="Download iytm.exe for Windows"></a> <a href="https://github.com/sdogruyol/iytm/releases/latest/download/iytm-mac.zip"><img src="assets/get-mac.svg" width="330" alt="Download iytm-mac.zip for macOS"></a>
 
-<sub>For 64-bit Windows 10 and 11. Windows warns you the first time: <a href="#install">what to click</a></sub>
+<sub>For 64-bit Windows 10 and 11, and macOS 12 or later on Apple silicon. Both warn you the first time: what to click [on Windows](#on-windows), [on a Mac](#on-a-mac)</sub>
 
-[Install](#install) · [Your data](#no-sign-in-and-your-data-stays-on-your-pc) · [Features](#features) · [Keys](#keys) · [Unofficial](#unofficial)
+[Install](#install) · [Your data](#no-sign-in-and-your-data-stays-on-your-computer) · [Features](#features) · [Keys](#keys) · [Unofficial](#unofficial)
 
 <img src="docs/shots/dark-home.png" width="900" alt="iytm's Home: songs to hear again, picks from the liked songs, the queue, and the week's listening hour by hour">
 
 </div>
 
 ## Install
+
+### On Windows
 
 1. **[Download iytm.exe](https://github.com/sdogruyol/iytm/releases/latest/download/iytm.exe)** and open it. That one file is the whole app.
 2. **Windows shows a blue warning?** Click **More info**, then **Run anyway**. It asks only the first time.
@@ -75,15 +77,60 @@ once more, as the exe is a new one.
 
 </details>
 
-## No sign-in, and your data stays on your PC
+### On a Mac
+
+1. **[Download iytm-mac.zip](https://github.com/sdogruyol/iytm/releases/latest/download/iytm-mac.zip)**, open it, and drag **iytm** into Applications.
+2. **Open iytm. macOS did not let it?** Click **Done**. Then, in **System Settings**, **Privacy & Security**, click **Open Anyway**. It asks only the first time.
+3. **That is all.** Type a song, press `Enter` and play it.
+
+<img src="docs/shots/open-anyway.svg" width="820" alt="macOS' warning, drawn in two steps: 1, click Done; 2, click Open Anyway in System Settings, Privacy & Security">
+
+macOS shows this for apps that Apple has not checked, and iytm was not sent to Apple. It does not mean
+that macOS found something in it. Click through it only for an app that you got from this page. On a
+Turkish Mac the two are **Bitti** and **Yine de Aç**, under **Gizlilik ve Güvenlik**.
+
+<details>
+<summary><b>It does not open on an Intel Mac</b></summary>
+
+iytm needs Apple silicon, an M1 or later: iyi cannot yet run tasks side by side on an Intel Mac.
+
+</details>
+
+<details>
+<summary><b>Check the file before you open it</b></summary>
+
+GitHub builds the Mac app too, and puts the zip's SHA-256 beside it in
+[iytm-mac.zip.sha256](https://github.com/sdogruyol/iytm/releases/latest/download/iytm-mac.zip.sha256). This shows
+the one of your file:
+
+```sh
+shasum -a 256 ~/Downloads/iytm-mac.zip
+```
+
+</details>
+
+<details>
+<summary><b>Update, move or uninstall</b></summary>
+
+**Update:** quit iytm and put the new app in the old one's place. Your library stays. macOS may ask once
+more, as the app is a new one.
+
+**Move:** put the app where you like.
+
+**Uninstall:** delete the app, `~/Library/Application Support/iytm` (your library) and
+`~/Library/Caches/iytm` (covers). Playlists you exported are in `Music/iytm`.
+
+</details>
+
+## No sign-in, and your data stays on your computer
 
 iytm works without knowing who you are. There is no Google login, no account to make, and no server of
 its own behind it.
 
 | Who knows | What |
 |---|---|
-| **Your PC, and nobody else** | Your likes, playlists, history, past searches and settings. They are one file: `%APPDATA%\iytm\library.json` |
-| **YouTube** | What any visitor without an account shows it: what you search for, open and play, your IP address, the app's language and the country set in Windows. iytm is a new visitor at every start |
+| **Your computer, and nobody else** | Your likes, playlists, history, past searches and settings. They are one file: `%APPDATA%\iytm\library.json`, or `~/Library/Application Support/iytm/library.json` on a Mac |
+| **YouTube** | What any visitor without an account shows it: what you search for, open and play, your IP address, the app's language and the country your computer is set to. iytm is a new visitor at every start |
 | **Cloudflare or Google** | That you look up the addresses of YouTube's servers |
 | **Anyone else** | Nothing. iytm sends no statistics and no crash reports |
 
@@ -105,14 +152,14 @@ one file.
 
 ### 📋 Playlists without an account
 
-- **They live on your PC.** Make as many as you like, with songs from anywhere in iytm.
+- **They live on your computer.** Make as many as you like, with songs from anywhere in iytm.
 - **Import from YouTube Music or YouTube.** Paste a playlist's link into the search box and press `Enter`.
   All of its songs come in, as long as it is public or unlisted.
 - **Export as M3U.** A playlist, or your liked songs, becomes a plain file with the title, the artist and
   the link of every song.
 - **Drag and drop.** Songs onto a playlist, songs into order, playlists into order.
 - **Keep what you find.** Save the queue as a playlist, or one that turned up in a search.
-- **Likes too.** `Ctrl` `L` and the song is in your liked songs, on your PC as well.
+- **Likes too.** `Ctrl` `L` and the song is in your liked songs, on your computer as well.
 
 <img src="docs/shots/light-playlist.png" width="820" alt="A playlist in the light theme, with the queue beside it">
 
@@ -162,27 +209,35 @@ is gone while an app fills the screen.
   cover that is playing.
 - **English and Turkish,** switched on the spot.
 
+### 🍎 At home on a Mac
+
+- **Now Playing,** in Control Centre and on the lock screen, has the cover, the buttons and a bar you can
+  drag. The media keys and your headphones' buttons work from any app.
+- **Light and dark** follow the Mac, the island lies on every desktop, and shelves move with two fingers.
+- **One app.** All that iytm does on Windows, it does here.
+
 ### 📊 Your listening, on your disk
 
 - **Your last seven days:** how many minutes you listened, and when, hour by hour.
 - **The last 200 songs** you played, to go back to or to clear.
 - **One backup file** for likes, playlists, history and settings. Restoring it adds what is missing or
-  replaces what is there, on this PC or another.
+  replaces what is there, on this computer or another.
 - **It looks after itself.** iytm keeps a copy at every start. Should the library ever be damaged, it goes
   back to that copy and tells you.
 
-### 🪶 5 MB, and no browser in it
+### 🪶 Small, and no browser in it
 
-- **One exe.** No installer, no Electron, no WebView, nothing to install beside it.
-- **30 MB of memory** when it opens, and 47 MB after three hours of music.
-- **Under 2% of one core** while it plays. Minimised, it draws nothing at all.
+- **One exe, or one Mac app.** No installer, no Electron, no WebView, nothing to install beside it.
+- **30 MB of memory** when it opens on Windows, and 47 MB after three hours of music. On a Mac it takes
+  more, 120 to 260 MB.
+- **Under 2% of one core** while it plays on Windows. Minimised, it draws nothing at all.
 - **100% iyi.** [kilim](https://github.com/Tuntii/kilim) draws the window, and what unpacks and decodes the
   songs is written in [iyi](https://iyi.dev) as well. Over a whole song, its Opus decoder was never off
   libopus by more than 0.0000004.
 
 <sub>The songs, artists and lyrics in the pictures are made up.</sub>
 
-<p align="center"><a href="https://github.com/sdogruyol/iytm/releases/latest/download/iytm.exe"><img src="assets/get.svg" width="330" alt="Download iytm.exe for Windows"></a></p>
+<p align="center"><a href="https://github.com/sdogruyol/iytm/releases/latest/download/iytm.exe"><img src="assets/get.svg" width="330" alt="Download iytm.exe for Windows"></a> <a href="https://github.com/sdogruyol/iytm/releases/latest/download/iytm-mac.zip"><img src="assets/get-mac.svg" width="330" alt="Download iytm-mac.zip for macOS"></a></p>
 
 ## Keys
 
@@ -197,6 +252,8 @@ is gone while an app fills the screen.
 | `Ctrl` `F` | to the search box |
 | `Ctrl` `Enter` | play the selected song |
 
+On a Mac it is `⌘` in place of `Ctrl`, and `⇧` `⌘` `M` to mute, as `⌘` `M` minimises.
+
 A right click on a song has the rest: play it next, start its radio, go to its artist or album, copy
 its link.
 
@@ -210,7 +267,7 @@ songs then do not play until iytm catches up. Calling it may conflict with YouTu
 <summary><b>The fine print</b></summary>
 
 - The sound is YouTube's Opus stream, about 128 kbps, as YouTube Music plays it without Premium.
-- Memory is counted as in Task Manager. After almost 14 hours it was 51 MB; going through 240 songs in
+- Memory is counted as in Task Manager, and on a Mac as in Activity Monitor. On Windows, after almost 14 hours it was 51 MB; going through 240 songs in
   a row took it to 103 MB.
 - How soon a song starts depends on your connection.
 - Not every song has lyrics. Some have them without times: those are shown whole and do not follow.
@@ -222,16 +279,18 @@ songs then do not play until iytm catches up. Calling it may conflict with YouTu
   and when it cannot have the rest, the queue goes on.
 - The library is saved when something changes and every five seconds while a song plays. If the file is
   damaged, iytm goes back to the copy it made when it last started, and says so.
-- A media key that another app took first stays with that app.
+- On Windows, a media key that another app took first stays with that app. On a Mac the keys go to the
+  app that played last.
 
 </details>
 
-So far iytm has run on Windows 11. It is meant for Windows 10 too, but has not been tried there: if you
-do, please [open an issue](https://github.com/sdogruyol/iytm/issues) and say how it went.
+So far iytm has run on Windows 11 and macOS 27. It is meant for Windows 10 and macOS 12 or later too, but
+has not been tried there: if you do, please [open an issue](https://github.com/sdogruyol/iytm/issues) and say how it went.
 
 ## Development
 
-You need [iyi](https://iyi.dev) 0.22.0 and the Visual C++ build tools.
+You need [iyi](https://iyi.dev) 0.22.0 and the Visual C++ build tools, or Xcode's command line tools on
+a Mac.
 
 ```powershell
 iyi run iytm.iyi
@@ -244,5 +303,5 @@ The window's look is by [Tuntii](https://github.com/Tuntii), who writes kilim.
 
 ## License
 
-[Apache 2.0](LICENSE). The exe also holds kilim, a font, tables from libopus and a few maths functions;
+[Apache 2.0](LICENSE). The app also holds kilim, a font, tables from libopus and a few maths functions;
 their licences are in [THIRD-PARTY.txt](THIRD-PARTY.txt).

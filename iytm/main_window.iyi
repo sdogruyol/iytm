@@ -19,9 +19,9 @@ import std/file::{File}
 import std/process::{Process, ChildProcess}
 import std/indexable
 import iytm/music::{Track, clock, shuffled, moved_index, clean_name}
-import iytm/disk::{windows_path}
+import iytm/disk::{system_path}
 import iytm/backup
-import iytm/file_dialog::{Wanted}
+import iytm/wanted::{Wanted}
 import iytm/search
 import iytm/home
 import iytm/lyrics
@@ -33,10 +33,18 @@ import iytm/style::{GECE_DARK, GECE_LIGHT}
 import iytm/sidebar::{Brand, ListeningCard, CardTexts, StatusRow}
 import iytm/listening::{local_hour}
 import iytm/shelf::{ShelfView, Shelf, ShelfCard}
+{% if flag?(:darwin) %}
+import iytm/mac/app::{region}
+{% else %}
 import iytm/identity::{region}
+{% end %}
 import iytm/version::{VERSION}
 import iytm/covers::{panel_url}
-import iytm/smtc::{PLAYING, PAUSED, STOPPED}
+{% if flag?(:darwin) %}
+import iytm/mac/now_playing::{Panel, PLAYING, PAUSED, STOPPED}
+{% else %}
+import iytm/smtc::{Panel, PLAYING, PAUSED, STOPPED}
+{% end %}
 import iytm/stream::{unreachable?}
 import iytm/island::{IslandWindow, ISLAND_MODES, ISLAND_OFF, ISLAND_ALWAYS, lyric_at}
 import iytm/media_keys::{MediaKey}
@@ -103,8 +111,8 @@ pub class App
   @radio_dry : Int32 = 0
   # Media keys handled so far; the self-test counts them.
   getter media_seen : Int32 = 0
-  # Windows' media panel; nil until the window has one.
-  property panel : Iytm::Smtc::Panel? = nil
+  # The system's media panel; nil until the window has one.
+  property panel : Panel? = nil
   property ui : Context? = nil
   # The window, for its palette and the system's dark mode.
   property window : Kilim::Window::Window? = nil
@@ -113,7 +121,7 @@ pub class App
   getter saves : Channel(Save) = Channel(Save).new(1)
   getter saved : Channel(String) = Channel(String).new(1)
   @writing = false
-  # Windows' file dialogs asked for: iytm.iyi runs the task that shows them
+  # The system's file dialogs asked for: iytm.iyi runs the task that shows them
   # (run_backups), and brings what came of them to backup_answer.
   getter backups : Channel(Iytm::Backup::Ask) = Channel(Iytm::Backup::Ask).new(1)
   @theme_box : Kilim::Dropdown::Dropdown
@@ -692,7 +700,7 @@ pub class App
     @theme_desc.text = @tr.t("theme.desc")
     @lang_desc.text = @tr.t("lang.desc")
     @lib_file_label.text = @tr.t("set.library")
-    @lib_file_desc.text = windows_path(@lib.file_path)
+    @lib_file_desc.text = system_path(@lib.file_path)
     @lib_file_btn.text = "📂  " + @tr.t("set.open")
     @backup_label.text = @tr.t("set.backup")
     @backup_desc.text = @tr.t("set.backup_desc")
@@ -750,9 +758,19 @@ pub class App
     Kilim.row([Kilim.column([name, desc] of Widget, spacing: 2_f32, sizing: Kilim.fill), control] of Widget, spacing: 16_f32)
   end
 
+  # A shortcut's keys, as this system writes them.
+  def key_names(keys : String) : String
+    {% if flag?(:darwin) %}
+      # Cmd+M minimises, as in every Mac app.
+      keys == "Ctrl+M" ? "⇧⌘M" : keys.gsub("Ctrl+", "⌘").gsub("Enter", "↩")
+    {% else %}
+      keys
+    {% end %}
+  end
+
   # A shortcut's row: its keys, then what it does.
   def key_row(k : Tuple(String, String)) : Widget
-    keys = Text.new(k[0], Ink::Fg, Kilim.fixed(CONTROL_W))
+    keys = Text.new(key_names(k[0]), Ink::Fg, Kilim.fixed(CONTROL_W))
     keys.bold = true
     Kilim.row([keys, Text.new(@tr.t(k[1]), Ink::Muted, Kilim.fill)] of Widget, spacing: 16_f32)
   end
@@ -766,10 +784,10 @@ pub class App
     @heading.text
   end
 
-  # A folder or a web page, opened by Windows.
+  # A folder or a web page, opened by the system.
   def open_path(where : String) : Nil
-    target = where.starts_with?("http") ? where : windows_path(where)
-    child = Process.spawn("explorer", [target])
+    target = where.starts_with?("http") ? where : system_path(where)
+    child = Process.spawn({{ flag?(:darwin) ? "open" : "explorer" }}, [target])
     say(@tr.t("info.cannot_open", target), Ink::Error) unless child.is_a?(ChildProcess)
     nil
   end
@@ -1027,6 +1045,14 @@ pub class App
       say(@tr.t("info.copy_failed"), Ink::Error)
     end
     nil
+  end
+
+  # A swipe to the side at x, y, by *dx* points or, from a wheel, notches:
+  # the shelf there goes along. false when there is none.
+  def swipe(x : Float32, y : Float32, dx : Float32, notches : Bool) : Bool
+    return false unless cards_view? && @shelf_scroll.bounds.contains?(x, y)
+    return false if (u = @ui) && (u.modal || u.overlay)
+    @shelf_view.swipe(y, dx, notches)
   end
 
   # The media panel's bar, dragged to *ms*.
@@ -2111,10 +2137,10 @@ pub class App
       end
     end
     if Iytm::Disk.replace(path, body)
-      say(@tr.t("info.export_failed", windows_path(path)), Ink::Error)
+      say(@tr.t("info.export_failed", system_path(path)), Ink::Error)
       return nil
     end
-    say(@tr.t("info.exported", tracks.size.to_s, windows_path(path)))
+    say(@tr.t("info.exported", tracks.size.to_s, system_path(path)))
     path
   end
 
@@ -2527,7 +2553,7 @@ pub class App
     elsif a.path.empty?
       # Closed without a file.
     elsif a.saving
-      say(@tr.t("info.backed_up", windows_path(a.path)))
+      say(@tr.t("info.backed_up", system_path(a.path)))
     elsif b = Library.backup(a.text)
       bring(b, a.path)
     else
@@ -2572,7 +2598,7 @@ pub class App
   def restore_backup(b : Library, whole : Bool) : Nil
     note_place(@last_status)
     unless @lib.counts.none? || @lib.set_aside(Time.local.to_s("%Y-%m-%d-%H%M%S"))
-      say(@tr.t("msg.backup_no_copy", windows_path(File.dirname(@lib.file_path))), Ink::Error)
+      say(@tr.t("msg.backup_no_copy", system_path(File.dirname(@lib.file_path))), Ink::Error)
       return
     end
     came = whole ? @lib.take(b) : @lib.add(b)
@@ -2755,7 +2781,7 @@ pub class App
 
   @look_due = false
 
-  # The playing song and whether it plays, on Windows' media panel.
+  # The playing song and whether it plays, on the system's media panel.
   def show_panel(s : Status) : Nil
     p = @panel
     return if p.nil?

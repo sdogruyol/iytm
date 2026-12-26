@@ -15,6 +15,7 @@ import std/process::{Process, ProcessResult, ProcessError}
 import github.com/tuntii/kilim
 import iytm/audio/wasapi
 import iytm/identity::{com, slot, release, null, guid, wide, narrow}
+import iytm/wanted::{Wanted, NoDialog}
 
 PICK = "--pick"
 
@@ -56,27 +57,6 @@ FILE_PATH   = 0x80058000_u32 # SIGDN_FILESYSPATH
 CANCELLED   = -2147023673    # 0x800704C7
 PER_MONITOR = -4_i64
 SYNCHRONIZE = 0x00100000_u32
-
-# A dialog to show.
-pub struct Wanted
-  # To write a file, or to read one.
-  getter saving : Bool
-  getter title : String
-  # What the files are, and the name offered for a new one.
-  getter kind : String
-  getter name : String
-
-  def initialize(@saving : Bool, @title : String, @kind : String, @name : String = "")
-  end
-end
-
-# No dialog could be shown, and why.
-pub struct NoDialog
-  getter why : String
-
-  def initialize(@why : String)
-  end
-end
 
 # The window dialogs go over, as a number, which may cross threads.
 pub def owner(win : Kilim::Window::Window) : UInt64

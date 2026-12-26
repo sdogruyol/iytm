@@ -1,4 +1,4 @@
-iytm.exe holds code and a font by others. This is what they are, and their
+iytm holds code and a font by others. This is what they are, and their
 licences. iytm's own licence is in LICENSE.
 
 kilim, the window and its widgets

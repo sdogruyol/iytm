@@ -1,0 +1,92 @@
+# One iytm at a time for a library, as iytm/one_copy on Windows. The first copy
+# holds a lock on a file beside the library until it ends, with its process's
+# number in it; a copy started later asks that one to show its window and
+# ends. The system lets go of the lock when its process ends, however it does.
+
+@[Unsafe("locks a file by its descriptor, and names the other copy to AppKit")]
+module iytm/mac/one_copy
+
+import std/file::{File, IOError}
+import std/process::{Process}
+import std/time::{Time}
+import github.com/tuntii/kilim/kilim/cocoa::*
+import iytm/disk
+import iytm/mac/objc::*
+
+lib ::LibIytmLock
+  fun flock(fd : Int32, operation : Int32) : Int32
+  fun dup(fd : Int32) : Int32
+  fun ioctl(fd : Int32, request : UInt64, ...) : Int32
+end
+
+# LOCK_EX | LOCK_NB
+LOCK_NOW = 6
+# Close on exec: programs iytm starts would hold the lock on after it.
+FIOCLEX = 0x20006601_u64
+
+# What a copy started later asks the open one for, by the library's name.
+pub SHOW = "io.github.sdogruyol.iytm.show"
+
+# How long a copy just starting or closing is waited for.
+WAIT_MS = 10_000
+POLL_MS = 100
+# A copy found may be closing just then: it counts when it is there this much
+# later.
+SETTLE_MS = 500
+
+# True for the only copy on the library at *path*, which holds it from then
+# on. False when another has it: that one was asked to come to the front, and
+# this copy should end.
+pub def only?(path : String) : Bool
+  lock = "#{path}.lock"
+  Iytm::Disk.make_dir(File.dirname(path))
+  file = File.open?(lock, "a")
+  # A folder that takes no file takes no library either.
+  return true if file.is_a?(IOError)
+  # Of its own, so it stays open when the file's object is collected.
+  fd = LibIytmLock.dup(file.fd.to_i32)
+  file.close?
+  LibIytmLock.ioctl(fd, FIOCLEX)
+  give_up = Time.monotonic + Time::Span.milliseconds(WAIT_MS.to_i64)
+  loop do
+    if LibIytmLock.flock(fd, LOCK_NOW) == 0
+      File.write(lock, Process.pid.to_s)
+      return true
+    end
+    other = running(lock)
+    if other.address != 0
+      bring(other, path)
+      sleep SETTLE_MS
+      return false if LibIytmLock.flock(fd, LOCK_NOW) != 0
+      File.write(lock, Process.pid.to_s)
+      return true
+    end
+    return true if Time.monotonic >= give_up
+    sleep POLL_MS
+  end
+  true
+end
+
+# The copy whose number is in *lock*, an NSRunningApplication; null when there
+# is none with a window yet.
+def running(lock : String) : Void*
+  said = File.read?(lock)
+  pid = said.is_a?(String) ? said.strip.to_i? || 0 : 0
+  return null if pid <= 0
+  msg(Proc(Void*, Void*, Int32, Void*)).call(cls("NSRunningApplication"), sel("runningApplicationWithProcessIdentifier:"), pid)
+end
+
+# Asks *other* for its window, and gives it the front, which only the app the
+# user has just started may give away.
+def bring(other : Void*, path : String) : Nil
+  centre = send(cls("NSDistributedNotificationCenter"), "defaultCenter")
+  msg(Proc(Void*, Void*, Void*, Void*, Void*, Bool, Nil)).call(centre, sel("postNotificationName:object:userInfo:deliverImmediately:"),
+    nsstring(SHOW), nsstring(name_of(path)), null, true)
+  msg(Proc(Void*, Void*, UInt64, Bool)).call(other, sel("activateWithOptions:"), 1_u64)
+  nil
+end
+
+# The library, to a notification: its whole path.
+pub def name_of(path : String) : String
+  File.expand_path(path)
+end

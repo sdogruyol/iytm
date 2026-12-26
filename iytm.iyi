@@ -1,9 +1,9 @@
 # iytm: a desktop music player written in iyi with kilim. Search calls YouTube
 # Music's InnerTube API on a worker thread (iytm/search.iyi); playback runs on
 # an engine thread that decodes Opus in iyi and plays it through WASAPI
-# (iytm/engine.iyi), with tracks fetched on a third (iytm/stream.iyi). Liked
-# songs, history, the queue and the settings live in iytm/store.iyi; the
-# window speaks English or Turkish (iytm/lang.iyi).
+# or, on a Mac, Core Audio (iytm/engine.iyi), with tracks fetched on a third
+# (iytm/stream.iyi). Liked songs, history, the queue and the settings live in
+# iytm/store.iyi; the window speaks English or Turkish (iytm/lang.iyi).
 #
 #   iyi run iytm.iyi
 #   iyi build --release iytm.iyi -o iytm
@@ -15,15 +15,22 @@ import github.com/tuntii/kilim/kilim/event::{Key}
 import iytm/search
 import iytm/engine::{Player, run_engine, run_loader}
 import iytm/store::{Library, write_saves}
-import iytm/identity::{take_app_id, show_icon, keep_shortcut}
 import iytm/window_app::{console?}
-import iytm/one_copy
-import iytm/file_dialog
 import iytm/backup::{run_backups}
 import iytm/covers::{Fetched}
-import iytm/smtc::{SMTC_MSG, SMTC_SEEK, button_key}
 import iytm/island::{IslandWindow}
+{% if flag?(:darwin) %}
+import iytm/mac/app
+import iytm/mac/now_playing
+import iytm/mac/one_copy
+import iytm/mac/file_dialog
+{% else %}
+import iytm/identity::{take_app_id, show_icon, keep_shortcut}
+import iytm/one_copy
+import iytm/file_dialog
+import iytm/smtc::{SMTC_MSG, SMTC_SEEK, button_key}
 import iytm/media_keys::{decode, register, unregister}
+{% end %}
 import iytm/main_window::*
 import iytm/net::{Lines, next_order}
 import iytm/tidy::{Keeper, small_heap}
@@ -47,7 +54,9 @@ def music_dir : String
 end
 
 def main : Int32
-  return Iytm::FileDialog.pick if Iytm::FileDialog.picking?
+  {% unless flag?(:darwin) %}
+    return Iytm::FileDialog.pick if Iytm::FileDialog.picking?
+  {% end %}
   small_heap
   shots_dir = nil.as(String?)
   {% unless flag?(:release) %}
@@ -62,9 +71,13 @@ def main : Int32
   {% end %}
   # A second copy would write its own library over this one's.
   library_path = Library.default_path
-  return 0 unless Iytm::OneCopy.only?(library_path)
-  # Before the window: its media session and taskbar button carry the id.
-  take_app_id
+  {% if flag?(:darwin) %}
+    return 0 unless Iytm::Mac::OneCopy.only?(library_path)
+  {% else %}
+    return 0 unless Iytm::OneCopy.only?(library_path)
+    # Before the window: its media session and taskbar button carry the id.
+    take_app_id
+  {% end %}
   library = Library.load(library_path)
   {% unless flag?(:release) %}
     library = shots_library(library_path) if shots_dir
@@ -81,13 +94,17 @@ def main : Int32
     shots_covers(covers) if shots_dir
   {% end %}
   win = Kilim.window("iytm", 1240, 780, app.root)
-  Iytm::OneCopy.mark(win, library_path)
-  show_icon(win)
-  shortcut = keep_shortcut
-  if Program.env("IYTM_VERBOSE")
-    puts "start menu shortcut: #{shortcut}"
-    puts "a console of its own: #{console?}"
-  end
+  {% if flag?(:darwin) %}
+    Iytm::Mac::App.open(win, library_path, -> { app.quit; nil }, ->(x : Float32, y : Float32, dx : Float32, notches : Bool) { app.swipe(x, y, dx, notches) })
+  {% else %}
+    Iytm::OneCopy.mark(win, library_path)
+    show_icon(win)
+    shortcut = keep_shortcut
+    if Program.env("IYTM_VERBOSE")
+      puts "start menu shortcut: #{shortcut}"
+      puts "a console of its own: #{console?}"
+    end
+  {% end %}
   app.ui = win.ui
   app.window = win
   app.apply_theme
@@ -99,17 +116,31 @@ def main : Int32
   saves = app.saves
   saved = app.saved
   backups = app.backups
-  owner = Iytm::FileDialog.owner(win)
+  owner = {{ flag?(:darwin) ? "Iytm::Mac::FileDialog".id : "Iytm::FileDialog".id }}.owner(win)
 
   results = win.inbox(Iytm::Search::Answer) { |a| app.show_results(a); nil }
   fetched = win.inbox(Fetched) { |f| covers.arrived(f); nil }
   backed_up = win.inbox(Iytm::Backup::Answer) do |a|
-    Iytm::FileDialog.usable(owner)
+    {% unless flag?(:darwin) %}
+      Iytm::FileDialog.usable(owner)
+    {% end %}
     app.backup_answer(a)
     nil
   end
   tidy = Keeper.new(!Program.env("IYTM_MEM").nil?)
-  win.every(250) { app.tick; covers.pump; tidy.tick(app.root.frames); nil }
+  win.every(250) do
+    {% if flag?(:darwin) %}
+      # Asked, as kilim passes on none of it: whether the window can be seen,
+      # the system's dark mode, the language the menu bar is to be in.
+      app.hidden = Iytm::Mac::App.out_of_sight?(win)
+      app.system_theme_changed unless win.palette.dark == app.dark?
+      Iytm::Mac::App.menu(app.tr)
+    {% end %}
+    app.tick
+    covers.pump
+    tidy.tick(app.root.frames)
+    nil
+  end
   # IYTM_FPS=1: once a second, the frames drawn and how long they took.
   if Program.env("IYTM_FPS")
     win.every(1000) do
@@ -128,26 +159,39 @@ def main : Int32
   win.shortcut(Key::Enter, primary: true) { app.play_selected; nil }
   win.shortcut(Key::Up) { app.nudge_volume(5); nil }
   win.shortcut(Key::Down) { app.nudge_volume(-5); nil }
-  win.shortcut(Key::M) { app.toggle_mute; nil }
-  # Media keys, also while another window has the focus.
-  media_keys = register(win)
-  # Windows' media panel: the song, and buttons that come as SMTC_MSG.
-  app.panel = Iytm::Smtc::Panel.open(win)
+  # Cmd+M minimises on a Mac.
+  win.shortcut(Key::M, shift: {{ flag?(:darwin) }}) { app.toggle_mute; nil }
+  {% if flag?(:darwin) %}
+    # Now Playing: the song, and its buttons and the media keys.
+    presses = win.inbox(Iytm::Mac::NowPlaying::Press) do |p|
+      p.seek >= 0 ? app.panel_seek(p.seek) : app.media_key(p.key)
+      nil
+    end
+    app.panel = Iytm::Mac::NowPlaying::Panel.open(presses)
+  {% else %}
+    # Windows' media panel: the song, and buttons that come as SMTC_MSG.
+    app.panel = Iytm::Smtc::Panel.open(win)
+  {% end %}
+  # Media keys, also while another window has the focus; on a Mac they come
+  # through Now Playing.
+  media_keys = {{ flag?(:darwin) ? 0 : "register(win)".id }}
   # The pill at the top of the screen, a second window; drawn from this loop.
   island = IslandWindow.new(win)
   island.art = covers
   island.view.on_act = ->(name : String, at : Float64) { app.island_act(name, at); nil }
   app.island = island
-  win.hook = ->(msg : UInt32, wp : UInt64, lp : Int64) do
-    # WM_SETTINGCHANGE: the system's dark mode may have changed.
-    app.system_theme_changed if msg == 0x001A_u32
-    # WM_SIZE: 1 is minimised, 0 and 2 are on the screen.
-    app.hidden = wp == 1_u64 if msg == 0x0005_u32 && wp <= 2_u64
-    app.panel_seek(wp.to_i32) if msg == SMTC_SEEK
-    k = msg == SMTC_MSG ? button_key(wp) : decode(msg, wp, lp)
-    app.media_key(k) unless k.none?
-    msg == SMTC_MSG || msg == SMTC_SEEK || !k.none?
-  end
+  {% unless flag?(:darwin) %}
+    win.hook = ->(msg : UInt32, wp : UInt64, lp : Int64) do
+      # WM_SETTINGCHANGE: the system's dark mode may have changed.
+      app.system_theme_changed if msg == 0x001A_u32
+      # WM_SIZE: 1 is minimised, 0 and 2 are on the screen.
+      app.hidden = wp == 1_u64 if msg == 0x0005_u32 && wp <= 2_u64
+      app.panel_seek(wp.to_i32) if msg == SMTC_SEEK
+      k = msg == SMTC_MSG ? button_key(wp) : decode(msg, wp, lp)
+      app.media_key(k) unless k.none?
+      msg == SMTC_MSG || msg == SMTC_SEEK || !k.none?
+    end
+  {% end %}
 
   # The engine has a thread of its own, not one of those the tasks below share:
   # the device needs feeding every 50 ms, whatever those are doing.
@@ -212,7 +256,9 @@ def main : Int32
         win.run
       end
     {% end %}
-    unregister(win)
+    {% unless flag?(:darwin) %}
+      unregister(win)
+    {% end %}
     island.close
     app.quit
     queries.close

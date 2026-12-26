@@ -2,7 +2,11 @@ module dev/tone_check
 
 import std/time::{Time}
 import std/math::{Math}
+{% if flag?(:darwin) %}
+import iytm/audio/coreaudio::{Output}
+{% else %}
 import iytm/audio/wasapi::{Output}
+{% end %}
 
 # Plays 1.5 s of a quiet 440 Hz tone and checks the device took it in about that long.
 def main : Int32

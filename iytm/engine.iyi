@@ -20,7 +20,11 @@ import iytm/attempt::{attempt}
 import iytm/net::{next_order}
 import iytm/stream::{Fetched, Session, fetch, unreachable?, turned_down?}
 import iytm/audio/webm::{Demuxer, Demuxed, Packet, WebmError}
+{% if flag?(:darwin) %}
+import iytm/audio/coreaudio::{Output}
+{% else %}
 import iytm/audio/wasapi::{Output}
+{% end %}
 import iytm/opus/packet::{Toc, Mode, PacketError, frames}
 import iytm/opus/celt::{CeltDecoder}
 import iytm/loudness::{evened, peak}

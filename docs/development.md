@@ -11,6 +11,16 @@ Building needs iyi 0.22.0 and the Visual C++ build tools.
 iyi build --release iytm.iyi -o iytm.exe
 ```
 
+On a Mac it needs iyi 0.22.0 and Xcode's command line tools:
+
+```sh
+dev/mac_app.sh        # iytm.app, here
+```
+
+The app runs on macOS 12 or later, on Apple silicon: iyi has no parallel tasks on an Intel Mac. It
+is signed for this Mac only, or with the identity `IYTM_SIGN` names. `iyi run iytm.iyi` works
+too; then it has no bundle, and "iytm" is all the system knows of it.
+
 The exe runs on Windows 10 or later, x64, with nothing installed beside it. `iyi run iytm.iyi`
 builds and starts a debug build. In a debug build kilim reports its own errors to its authors, unless
 `KILIM_TELEMETRY=0` is set; a release build has none of that code.
@@ -21,7 +31,7 @@ exe under `%TEMP%`, where `iyi run` builds, writes none.
 
 | Variable | |
 |---|---|
-| `IYTM_DATA` | The library file, instead of `%APPDATA%\iytm\library.json` |
+| `IYTM_DATA` | The library file, instead of `%APPDATA%\iytm\library.json` or `~/Library/Application Support/iytm/library.json` |
 | `IYTM_MUSIC` | The folder of exported playlists, instead of `Music\iytm` |
 | `IYTM_DNS=system` | Host names from the machine's own name servers only |
 | `IYTM_FPS=1` | Prints each second how many frames were drawn and how long they took |
@@ -35,6 +45,18 @@ The window and the engine have a thread each. Everything else (the loader, searc
 the library) is a task on one of three more. The window sends commands over a channel and reads the
 engine's status from another. Windows' multimedia scheduler runs the engine's thread ahead of
 ordinary programs, so a build that takes every processor does not make the music stutter.
+
+### Windows and the Mac
+
+What only one system has is in a module of its own: `iytm/audio/wasapi.iyi`, `smtc.iyi`,
+`identity.iyi`, `file_dialog.iyi` and `one_copy.iyi` on Windows, `iytm/audio/coreaudio.iyi` and
+`iytm/mac/` on a Mac. A pair has the same calls, and who imports it picks one with
+`{% if flag?(:darwin) %}`. A module both use guards its few lines the same way. Either system's code
+can be type-checked on the other: `iyi build --no-codegen --target x86_64-pc-windows-msvc iytm.iyi`.
+
+The Mac calls some functions on threads iyi does not know: an audio buffer given back, a media
+button, a cover asked for. No iyi code may allocate or reach the window there. The audio queue calls
+a function of the system's that counts; the other two only send Objective-C messages on.
 
 ### Requests
 
@@ -54,9 +76,9 @@ together, so a song is in memory once.
 
 ### Sound
 
-The engine demuxes WebM, decodes Opus and writes to WASAPI, just ahead of the device's buffer. When
+The engine demuxes WebM, decodes Opus and writes to WASAPI, or to an Audio Queue on a Mac, just ahead of the device's buffer. When
 a song is all written it hands over to the next without emptying the buffer; during a crossfade it
-decodes both. Once a second it asks which device Windows plays to, and moves there when that is
+decodes both. Once a second it asks which device the system plays to, and moves there when that is
 another one.
 
 With a song's address YouTube says how far the song is from -14 LUFS, and the engine evens it out by
@@ -83,7 +105,7 @@ as `library.json.bad`. Restoring a backup first copies the library to `library-<
 
 One iytm is open at a time for a library. Started again, it brings the open window to the front.
 
-Covers are kept in `%LOCALAPPDATA%\iytm\covers`, up to 50 MB; those used least lately go first.
+Covers are kept in `%LOCALAPPDATA%\iytm\covers` or `~/Library/Caches/iytm/covers`, up to 50 MB; those used least lately go first.
 
 ### When something fails
 
@@ -113,11 +135,14 @@ what it was working on and nothing more (`iytm/attempt.iyi`).
 | `iytm/stream.iyi` | A song's address and its file |
 | `iytm/engine.iyi` | Playback: queue, decoding, output, seeking, volume, repeat, crossfade |
 | `iytm/loudness.iyi` | What evens a song out, and how high a quiet one's samples go |
-| `iytm/audio/` | WASAPI output, the WebM demuxer, the engine thread's priority |
+| `iytm/audio/` | WASAPI and Core Audio output, the WebM demuxer, the engine thread's priority |
 | `iytm/opus/` | The Opus (CELT) decoder |
 | `iytm/island.iyi` | The island, a second window |
 | `iytm/smtc.iyi`, `media_keys.iyi` | Windows' media card and the media keys |
 | `iytm/identity.iyi`, `window_app.iyi`, `one_copy.iyi` | The app id and shortcut, the exe's kind and icon, one open copy |
+| `iytm/mac/app.iyi`, `now_playing.iyi` | The Mac's menu bar, quitting and swipes; Now Playing and the media keys |
+| `iytm/mac/pill.iyi` | The island's window on a Mac: see-through, over the others |
+| `iytm/mac/file_dialog.iyi`, `one_copy.iyi`, `objc.iyi` | Its dialogs, one open copy, classes and blocks made of iyi functions |
 | `iytm/disk.iyi`, `attempt.iyi` | File calls and work whose failure is an answer and not a panic |
 | `iytm/selftest.iyi`, `steps.iyi`, `shots.iyi` | The self-test and the screenshots |
 
@@ -138,7 +163,7 @@ These need no network and no sound card, and CI runs them:
 | Check | |
 |---|---|
 | `library_check`, `backup_check` | The library saved, loaded, damaged, gone; backed up and restored |
-| `disk_check` | Every file call, refused by Windows once |
+| `disk_check` | Every file call, refused by the system once |
 | `net_check` | Host names while some of the ways to ask never answer |
 | `outage_check` | The queue while YouTube cannot be reached |
 | `queue_check` | The next song asked for ahead, however the queue is edited |
@@ -163,6 +188,13 @@ library:
 $env:IYTM_DATA="$env:TEMP\iytm\library.json"; $env:IYTM_MUSIC="$env:TEMP\iytm\music"; $env:IYTM_SELFTEST="$env:TEMP\iytm\shot.bmp"; iyi run iytm.iyi
 ```
 
+```sh
+IYTM_DATA=/tmp/iytm/library.json IYTM_MUSIC=/tmp/iytm/music IYTM_SELFTEST=/tmp/iytm/shot.bmp iyi run iytm.iyi
+```
+
+The media card is read from outside by `dev/smtc_probe.ps1` or `dev/now_playing_probe.js`. The parts
+of the screen it takes need the terminal to be allowed to record it, on a Mac.
+
 Then, on the same library, the restore check starts the app again and waits for the queue to come
 back where it stopped:
 
@@ -179,7 +211,8 @@ which virus scanners hold against an exe.
 
 CI (`.github/workflows/ci.yml`) also type-checks everything, builds the release exe, checks its icon
 and version and that it needs no Visual C++ runtime, starts it for 15 s, and keeps the screenshots
-and the exe as artifacts.
+and the exe as artifacts. A second job does the same on a Mac, as far as it applies, and keeps
+`iytm.app` in a zip.
 
 ## Releasing
 
@@ -187,8 +220,8 @@ and the exe as artifacts.
    compile `assets/iytm.res`.
 2. Tag the commit and push the tag: `git tag -a vX.Y.Z -m "iytm X.Y.Z"`, `git push origin vX.Y.Z`.
 
-CI refuses an exe whose version is not the tag's, and makes the GitHub release with the exe, its
-SHA-256, `LICENSE` and `THIRD-PARTY.txt`. The release notes are `docs/releases/vX.Y.Z.md` when it is
+CI refuses an exe whose version is not the tag's, and makes the GitHub release with the exe and
+the Mac app, their SHA-256, `LICENSE` and `THIRD-PARTY.txt`. The release notes are `docs/releases/vX.Y.Z.md` when it is
 there, else the tag's message.
 
 ## What YouTube can break
