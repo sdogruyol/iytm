@@ -298,13 +298,17 @@ def none(dir : String) : String?
   nil
 end
 
+# Paths the system makes no file at, % for the check's own folder: on Windows a
+# drive that is not there and a name it does not allow.
+NOWHERE = {{ flag?(:win32) ? ["Q:/none/b.json", "%/no*pe.json"] : ["/dev/null/none/b.json"] }}
+
 def refused(dir : String) : String?
   Dir.mkdir_p("#{dir}/in the way.json/x")
-  ["#{dir}/in the way.json", "#{dir}/a file/b.json", "Q:/none/b.json", "#{dir}/no*pe.json"].each do |at|
+  (["#{dir}/in the way.json", "#{dir}/a file/b.json"] + NOWHERE.map { |at| at.sub("%", dir) }).each do |at|
     w = Iytm::Backup.write(at, "{}")
     return "a backup to #{at}: #{w.problem.inspect}" unless w.problem == "backup_unsaved\t#{at}" && w.saving
   end
-  ["#{dir}/in the way.json", "#{dir}/none.json", "Q:/none/b.json"].each do |at|
+  ["#{dir}/in the way.json", "#{dir}/none.json", NOWHERE[0]].each do |at|
     r = Iytm::Backup.read(at)
     return "a backup from #{at}: #{r.problem.inspect}" unless r.problem == "backup_unread\t#{File.basename(at)}" && r.text.empty?
   end

@@ -1,0 +1,112 @@
+# The Mac's own "Save" and "Open" dialogs, to choose a file in, as a sheet on
+# iytm's window. The window goes on meanwhile: the sheet is one more window
+# for its loop. (Unlike Windows' dialogs these are drawn by a process of the
+# system's, so iytm needs none of its own for them.)
+
+@[Unsafe("shows an NSSavePanel or NSOpenPanel on the main thread for a task on another, through a record in memory of its own")]
+module iytm/mac/file_dialog
+
+import github.com/tuntii/kilim
+import github.com/tuntii/kilim/kilim/cocoa::*
+import iytm/wanted::{Wanted, NoDialog}
+import iytm/mac/objc::*
+
+lib ::LibIytmSheet
+  # A dialog asked for by a task and answered by the window's thread. The
+  # texts are strdup's.
+  struct Request
+    window : Void*
+    title : UInt8*
+    name : UInt8*
+    path : UInt8*
+    saving : Int32
+    done : Int32
+  end
+
+  # What dialogs go over, and the function that shows one there.
+  struct Owner
+    window : Void*
+    show : Void*
+  end
+
+  $main_queue = _dispatch_main_q : Void*
+
+  fun dispatch_async_f(queue : Void*, context : Void*, work : Void*) : Void
+  fun strdup(s : UInt8*) : UInt8*
+  fun free(p : Void*) : Void
+end
+
+# NSModalResponseOK
+OK = 1_i64
+POLL_MS = 50
+
+# The window dialogs go over, as a number, which may cross threads: where its
+# Owner is, kept as long as the program. The function is in it as the task that
+# asks for a dialog may not name what only the window's thread may run.
+pub def owner(win : Kilim::Window::Window) : UInt64
+  o = LibIytmObjc.calloc(1_u64, sizeof(LibIytmSheet::Owner).to_u64).as(LibIytmSheet::Owner*)
+  o.value.window = win.handle
+  o.value.show = imp(->(c : Void*) { ask_for(c.as(LibIytmSheet::Request*)); nil })
+  o.address
+end
+
+# The path chosen in dialog *w* over the window *owner*; nil when it was
+# closed without one. Waits as long as the dialog is open.
+pub def choose(w : Wanted, owner : UInt64) : String | NoDialog | Nil
+  r = LibIytmObjc.calloc(1_u64, sizeof(LibIytmSheet::Request).to_u64).as(LibIytmSheet::Request*)
+  return NoDialog.new("no memory") if r.address == 0
+  over = Pointer(LibIytmSheet::Owner).new(owner).value
+  r.value.window = over.window
+  r.value.title = LibIytmSheet.strdup(w.title)
+  r.value.name = LibIytmSheet.strdup(w.name)
+  r.value.saving = w.saving ? 1 : 0
+  LibIytmSheet.dispatch_async_f(pointerof(LibIytmSheet.main_queue).as(Void*), r.as(Void*), over.show)
+  # A record given up on, as iytm ends, stays: the window's thread may still
+  # answer in it.
+  while r.value.done == 0
+    return nil if sleep(POLL_MS).is_a?(Cancelled)
+  end
+  path = r.value.path
+  chosen = path.address == 0 ? nil : text(path)
+  [r.value.title, r.value.name, path].each { |p| LibIytmSheet.free(p.as(Void*)) }
+  LibIytmSheet.free(r.as(Void*))
+  chosen
+end
+
+# A C string, copied.
+def text(at : UInt8*) : String
+  n = 0
+  while at[n] != 0_u8
+    n += 1
+  end
+  String.new(n) { |to| to.copy_from(at, n) }
+end
+
+# A C string as an NSString.
+def given(at : UInt8*) : Void*
+  msg(Proc(Void*, Void*, UInt8*, Void*)).call(cls("NSString"), sel("stringWithUTF8String:"), at)
+end
+
+# On the window's thread: the sheet, which answers later.
+def ask_for(r : LibIytmSheet::Request*) : Nil
+  saving = r.value.saving == 1
+  panel = send(cls(saving ? "NSSavePanel" : "NSOpenPanel"), saving ? "savePanel" : "openPanel")
+  json = send(cls("UTType"), "typeWithFilenameExtension:", nsstring("json"))
+  send(panel, "setAllowedContentTypes:", send(cls("NSArray"), "arrayWithObject:", json)) unless json.address == 0
+  # A sheet has no title bar: what it is for goes above its list.
+  send(panel, "setMessage:", given(r.value.title))
+  send(panel, "setNameFieldStringValue:", given(r.value.name)) if saving
+  # The handler finds the panel in the record until it is answered.
+  r.value.path = send(panel, "retain").as(UInt8*)
+  send(panel, "beginSheetModalForWindow:completionHandler:", r.value.window, block(imp(->(b : Void*, answer : Int64) { answered(held(b).as(LibIytmSheet::Request*), answer); nil }), r.as(Void*)))
+  nil
+end
+
+def answered(r : LibIytmSheet::Request*, answer : Int64) : Nil
+  panel = r.value.path.as(Void*)
+  path = answer == OK ? from_nsstring(send(send(panel, "URL"), "path")) : ""
+  send(panel, "release")
+  r.value.path = path.empty? ? Pointer(UInt8).new(0_u64) : LibIytmSheet.strdup(path)
+  r.value.done = 1
+  nil
+end

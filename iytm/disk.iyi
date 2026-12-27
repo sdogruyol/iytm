@@ -3,7 +3,7 @@
 # and Dir.children panic when Windows refuses: a folder it will not make, a
 # file another program (a virus scanner, a backup) holds open.
 
-@[Unsafe("binds the one kernel32 call that flushes an open file, on the handle its stream holds")]
+@[Unsafe("binds the one system call that flushes an open file, on the handle its stream holds")]
 module iytm/disk
 
 import std/file::{File, IOError}
@@ -16,6 +16,13 @@ import iytm/attempt::{attempt}
 lib ::LibIytmDisk
   fun FlushFileBuffers(handle : Void*) : Int32
 end
+{% elsif flag?(:darwin) %}
+lib ::LibIytmDisk
+  fun fcntl(fd : Int32, command : Int32, ...) : Int32
+end
+
+# To the disk itself: a Mac's fsync stops at the disk's own cache.
+F_FULLFSYNC = 51
 {% end %}
 
 # nil when *work* went through, else why not.
@@ -60,6 +67,10 @@ def write(path : String, body : String, flush : Bool) : String?
     if flush && refused.nil?
       LibIytmDisk.FlushFileBuffers(Pointer(Void).new(io.fd.to_u64))
     end
+  {% elsif flag?(:darwin) %}
+    if flush && refused.nil?
+      LibIytmDisk.fcntl(io.fd.to_i32, F_FULLFSYNC)
+    end
   {% end %}
   closing = io.close?
   refused = closing if refused.nil?
@@ -85,9 +96,13 @@ pub def leaf(path : String) : String
   path.gsub('\\', '/').split("/").last
 end
 
-# *path* as Windows writes it.
-pub def windows_path(path : String) : String
-  path.gsub("/", "\\")
+# *path* as the system writes it.
+pub def system_path(path : String) : String
+  {% if flag?(:win32) %}
+    path.gsub("/", "\\")
+  {% else %}
+    path
+  {% end %}
 end
 
 # *path*'s time set to now, when the system lets it.

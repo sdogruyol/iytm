@@ -5,7 +5,11 @@ import std/slice::{Bytes}
 import std/time::{Time}
 import std/math::{Math}
 import iytm/audio/webm::{WebmError, demux}
+{% if flag?(:darwin) %}
+import iytm/audio/coreaudio::{Output}
+{% else %}
 import iytm/audio/wasapi::{Output}
+{% end %}
 import iytm/opus/packet::{Toc, Mode, PacketError, frames}
 import iytm/opus/celt::{CeltDecoder}
 

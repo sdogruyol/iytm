@@ -217,9 +217,92 @@ jobs:
             THIRD-PARTY.txt
           if-no-files-found: error
 
-  # A tag v* makes a GitHub Release with the exe that passed the checks above.
+  mac:
+    name: build and check (macos)
+    runs-on: macos-latest
+    env:
+      # A debug build would report kilim's errors to its authors.
+      KILIM_TELEMETRY: 0
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install iyi
+        run: |
+          curl -fsSL --retry 5 --retry-delay 5 https://raw.githubusercontent.com/iyilang/iyi/v$IYI_VERSION/install.sh -o "$RUNNER_TEMP/install.sh"
+          for i in 1 2 3 4 5; do
+            sh "$RUNNER_TEMP/install.sh" && break
+            [ $i = 5 ] && exit 1
+            sleep 20
+          done
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Module cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/iyi/mod
+          key: iyi-mod-mac-${{ env.IYI_VERSION }}-${{ hashFiles('iyi.sum') }}
+
+      - name: Type-check the app and every check
+        run: |
+          for f in iytm.iyi dev/*.iyi; do
+            echo "== $f"
+            iyi build --no-codegen "$f"
+          done
+
+      # The checks of the job above that a Mac can answer otherwise.
+      - name: Library, backups, files, the queue, audio, covers and look
+        run: |
+          export IYTM_DATA="$RUNNER_TEMP/check/library.json" IYTM_DIR="$RUNNER_TEMP" IYTM_WEBM=dev/fixtures/tone.webm
+          mkdir -p "$RUNNER_TEMP/check"
+          for c in library backup disk cover look webm; do
+            echo "== $c"
+            iyi run dev/${c}_check.iyi
+          done
+          IYTM_FAKE_NO_DEVICE=1000 iyi run dev/outage_check.iyi
+          IYTM_FAKE_NO_DEVICE=1000 iyi run dev/queue_check.iyi
+          IYTM_FAKE_NO_DEVICE=1000 iyi run dev/loudness_check.iyi
+          IYTM_DEVICE_REFUSED=1 iyi run dev/device_check.iyi
+
+      - name: The app
+        run: |
+          dev/mac_app.sh .
+          ditto -c -k --keepParent iytm.app iytm-mac.zip
+          shasum -a 256 iytm-mac.zip | tee iytm-mac.zip.sha256
+          if [ "${GITHUB_REF#refs/tags/v}" != "$GITHUB_REF" ]; then
+            have="$(plutil -extract CFBundleShortVersionString raw iytm.app/Contents/Info.plist)"
+            [ "$have" = "${GITHUB_REF#refs/tags/v}" ] || { echo "iytm/version.iyi is $have, the tag $GITHUB_REF"; exit 1; }
+          fi
+
+      # The window and the island drawn from a made-up library, no network. A debug
+      # build: the release one has no tests in it.
+      - name: Screenshots
+        run: |
+          iyi build iytm.iyi -o iytm-debug
+          export IYTM_DATA="$RUNNER_TEMP/shots/library.json" IYTM_MUSIC="$RUNNER_TEMP/shots/music" IYTM_SHOTS="$PWD/shots"
+          perl -e 'alarm shift; exec @ARGV' 240 ./iytm-debug | tee shots.log
+          grep -q "shots: done" shots.log
+          for f in shots/*.bmp; do sips -s format png "$f" --out "${f%.bmp}.png" > /dev/null; rm "$f"; done
+          ls -l shots
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iytm-mac-shots
+          path: shots
+          if-no-files-found: warn
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iytm-mac
+          path: |
+            iytm-mac.zip
+            iytm-mac.zip.sha256
+          if-no-files-found: error
+
+  # A tag v* makes a GitHub Release with the exe and the Mac app that passed the
+  # checks above.
   release:
-    needs: build
+    needs: [build, mac]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -231,6 +314,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: iytm
+      - uses: actions/download-artifact@v4
+        with:
+          name: iytm-mac
       # The notes are docs/releases/<tag>.md when it is there, else the tag's message.
       # A release made by hand before is kept and gets the new files.
       - name: Publish
@@ -238,7 +324,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="$GITHUB_REF_NAME"
-          files="iytm.exe iytm.exe.sha256 LICENSE THIRD-PARTY.txt"
+          files="iytm.exe iytm.exe.sha256 iytm-mac.zip iytm-mac.zip.sha256 LICENSE THIRD-PARTY.txt"
           if gh release view "$tag" > /dev/null 2>&1; then
             gh release upload "$tag" $files --clobber
           elif [ -f "docs/releases/$tag.md" ]; then

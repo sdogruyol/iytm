@@ -9,7 +9,12 @@ module iytm/backup
 import std/file::{File}
 import github.com/tuntii/kilim/kilim/inbox::{Inbox}
 import iytm/disk
-import iytm/file_dialog::{Wanted, NoDialog, choose}
+import iytm/wanted::{Wanted, NoDialog}
+{% if flag?(:darwin) %}
+import iytm/mac/file_dialog::{choose}
+{% else %}
+import iytm/file_dialog::{choose}
+{% end %}
 
 # Bytes a backup may have. A hundred thousand songs take about 30 million.
 BIGGEST = 64_000_000_i64

@@ -1,0 +1,239 @@
+# The island's window on a Mac: kilim's second window put into a panel with no
+# frame that lies above other windows on every desktop and that a click does
+# not bring iytm to the front with. iytm/island decides what it shows and when.
+#
+# kilim draws a window see-through only on Windows. Here its view is made one
+# that is not opaque, and its bitmap is cleared before each frame.
+
+@[Unsafe("moves kilim's view into an NSPanel, changes the view's class, clears its bitmap, and reads the list of windows on the screen")]
+module iytm/mac/pill
+
+import std/time::{Time}
+import github.com/tuntii/kilim
+import github.com/tuntii/kilim/kilim/cocoa::*
+import iytm/mac/objc::*
+
+lib ::LibIytmPill
+  fun memset(p : Void*, v : Int32, n : UInt64) : Void*
+  fun object_setClass(obj : Void*, c : Void*) : Void*
+  fun CGWindowListCopyWindowInfo(option : UInt32, relative : UInt32) : Void*
+  fun CGRectMakeWithDictionaryRepresentation(d : Void*, r : LibMac::CGRect*) : Bool
+
+  $window_layer = kCGWindowLayer : Void*
+  $window_bounds = kCGWindowBounds : Void*
+end
+
+# NSWindowStyleMaskBorderless and NSWindowStyleMaskNonactivatingPanel.
+PANEL_STYLE = 1_u64 << 7
+BACKING_BUFFERED = 2_u64
+# NSStatusWindowLevel: above every ordinary window.
+STATUS_LEVEL = 25_i64
+# The type of a desktop an app has to itself.
+FULL_DESKTOP = 4_i64
+# On every desktop, still while they slide past, not among the windows Cmd+`
+# goes through.
+BEHAVIOR = 1_i64 | 1_i64 << 4 | 1_i64 << 6
+# On the screen now, without the desktop's own.
+ON_SCREEN = 1_u32 | 1_u32 << 4
+# How long an answer about full-screen apps holds: the lists of desktops and
+# windows are read for it.
+FULL_MS = 500.0
+
+# Whether a full-screen app was in front, and when that was looked up.
+class Seen
+  property full : Bool = false
+  property at : Time::Span? = nil
+end
+
+SEEN = Seen.new
+
+# Where the island may lie, in points from the main screen's top left corner,
+# and pixels per point there.
+pub struct Work
+  getter x : Float64
+  getter y : Float64
+  getter w : Float64
+  getter density : Float32
+
+  def initialize(@x : Float64, @y : Float64, @w : Float64, @density : Float32)
+  end
+end
+
+# Puts *win*, a hidden kilim window, into such a panel.
+pub def make_panel(win : Kilim::Window::Window) : Nil
+  frame = send(cls("NSPanel"), "alloc")
+  panel = send_rect_3(frame, "initWithContentRect:styleMask:backing:defer:", cgrect(0.0, 0.0, 10.0, 10.0), PANEL_STYLE, BACKING_BUFFERED, 0_u64)
+  mac_fatal("no panel for the island") if panel.address == 0
+  send_bool(panel, "setReleasedWhenClosed:", false)
+  send_bool(panel, "setOpaque:", false)
+  send_bool(panel, "setHasShadow:", false)
+  send_bool(panel, "setHidesOnDeactivate:", false)
+  send_bool(panel, "setAcceptsMouseMovedEvents:", true)
+  send(panel, "setBackgroundColor:", send(cls("NSColor"), "clearColor"))
+  send_int(panel, "setLevel:", STATUS_LEVEL)
+  send_int(panel, "setCollectionBehavior:", BEHAVIOR)
+  # NSWindowAnimationBehaviorNone: the island opens and closes by itself.
+  send_int(panel, "setAnimationBehavior:", 2_i64)
+
+  view = win.@view
+  see_through(view)
+  old = win.handle
+  send(old, "setDelegate:", null)
+  send(view, "retain")
+  send(old, "setContentView:", send(send(cls("NSView"), "alloc"), "init"))
+  send(panel, "setContentView:", view)
+  send(view, "release")
+  send(panel, "setDelegate:", view)
+  # From here on the panel is the window kilim measures, draws and closes.
+  pointerof(win.@handle).value = panel
+  send(old, "close")
+  send(old, "release")
+  win.ui.transparent = true
+  nil
+end
+
+# *view* as one of a class like its own that says it is not opaque, so what is
+# behind it is drawn first.
+def see_through(view : Void*) : Nil
+  c = LibMac.objc_allocateClassPair(send(view, "class"), "IytmPillView", 0_u64)
+  mac_fatal("no class for the island's view") if c.address == 0
+  LibMac.class_addMethod(c, sel("isOpaque"), imp(->(v : Void*, s : Void*) { false }), "B@:")
+  LibMac.objc_registerClassPair(c)
+  LibIytmPill.object_setClass(view, c)
+  nil
+end
+
+# Takes the last frame out of the bitmap *win* draws in: kilim's Mac canvas
+# draws the next one over it.
+pub def clear(win : Kilim::Window::Window) : Nil
+  c = win.canvas
+  LibIytmPill.memset(c.@bits.as(Void*), 0, c.pw.to_u64 * c.ph.to_u64 * 4)
+  nil
+end
+
+# Draws *win* and puts it on the screen, as when its size changed.
+pub def redraw(win : Kilim::Window::Window) : Nil
+  clear(win)
+  send(win.@view, "windowDidResize:", null)
+  nil
+end
+
+# The part of the screen *main* is on that the menu bar and the Dock leave.
+pub def work_area(main : Kilim::Window::Window) : Work?
+  screen = send(main.handle, "screen")
+  # Minimised or on no screen: the one with the keyboard's focus.
+  screen = send(cls("NSScreen"), "mainScreen") if screen.address == 0
+  return nil if screen.address == 0
+  v = get_rect(screen, "visibleFrame")
+  Work.new(v.origin.x, screens_top - (v.origin.y + v.size.h), v.size.w, send_f64(screen, "backingScaleFactor").to_f32)
+end
+
+# AppKit counts from the bottom of the first screen: its top there.
+def screens_top : Float64
+  first = send(send(cls("NSScreen"), "screens"), "firstObject")
+  first.address == 0 ? 0.0 : get_rect(first, "frame").size.h
+end
+
+# *win* to that place, in points from the top left; it draws itself anew when
+# its size is another.
+pub def place(win : Kilim::Window::Window, x : Float64, y : Float64, w : Float64, h : Float64) : Nil
+  clear(win)
+  r = cgrect(x, screens_top - y - h, w, h)
+  msg(Proc(Void*, Void*, Float64, Float64, Float64, Float64, Bool, Nil)).call(win.handle, sel("setFrame:display:"),
+    r.origin.x, r.origin.y, r.size.w, r.size.h, false)
+  nil
+end
+
+pub def show(win : Kilim::Window::Window) : Nil
+  redraw(win)
+  send(win.handle, "orderFrontRegardless")
+  nil
+end
+
+pub def hide(win : Kilim::Window::Window) : Nil
+  send(win.handle, "orderOut:", null)
+  nil
+end
+
+# The pointer, in points from the main screen's top left corner.
+pub def pointer : Tuple(Float64, Float64)
+  p = msg(Proc(Void*, Void*, LibMac::CGPoint)).call(cls("NSEvent"), sel("mouseLocation"))
+  {p.x, screens_top - p.y}
+end
+
+# Whether *main* is the window the user works in.
+pub def front?(main : Kilim::Window::Window) : Bool
+  ask(ns_app, "isActive") && ask(main.handle, "isVisible") && !ask(main.handle, "isMiniaturized")
+end
+
+# Whether an app fills a screen: in the Mac's own full screen, or menu bar and
+# all, as some games do.
+pub def full_screen?(main : Kilim::Window::Window) : Bool
+  now = Time.monotonic
+  if (at = SEEN.at) && (now - at).total_milliseconds < FULL_MS
+    return SEEN.full
+  end
+  SEEN.at = now
+  SEEN.full = full_desktop? || covered?(main)
+end
+
+# Whether a desktop shown now is one an app has to itself. AppKit does not say,
+# and such an app's windows are no larger than one made as large as it goes;
+# the window server's own list of desktops does, by a call that is not in
+# Apple's documentation. Should it go, the answer is no.
+def full_desktop? : Bool
+  anywhere = Pointer(Void).new(0xFFFFFFFFFFFFFFFE_u64)
+  connection = LibMac.dlsym(anywhere, "CGSMainConnectionID")
+  desktops = LibMac.dlsym(anywhere, "CGSCopyManagedDisplaySpaces")
+  return false if connection.address == 0 || desktops.address == 0
+  displays = call(Proc(Int32, Void*), desktops).call(call(Proc(Int32), connection).call)
+  return false if displays.address == 0
+  full = false
+  n = send_i64(displays, "count")
+  i = 0_i64
+  while i < n && !full
+    type = send(send_int(displays, "objectAtIndex:", i), "valueForKeyPath:", nsstring("Current Space.type"))
+    full = type.address != 0 && send_i64(type, "integerValue") == FULL_DESKTOP
+    i += 1
+  end
+  LibMac.CFRelease(displays)
+  full
+end
+
+# A C function found by its name, as a Proc of its type.
+def call(type : P.class, fn : Void*) : P forall P
+  pair = {fn, Pointer(Void).new(0_u64)}
+  pointerof(pair).as(P*).value
+end
+
+# Whether a window covers the whole screen *main* is on.
+def covered?(main : Kilim::Window::Window) : Bool
+  screen = send(main.handle, "screen")
+  screen = send(cls("NSScreen"), "mainScreen") if screen.address == 0
+  return false if screen.address == 0
+  f = get_rect(screen, "frame")
+  top = screens_top - (f.origin.y + f.size.h)
+  list = LibIytmPill.CGWindowListCopyWindowInfo(ON_SCREEN, 0_u32)
+  return false if list.address == 0
+  full = false
+  n = send_i64(list, "count")
+  i = 0_i64
+  while i < n && !full
+    w = send_int(list, "objectAtIndex:", i)
+    i += 1
+    r = LibMac::CGRect.new
+    next unless LibIytmPill.CGRectMakeWithDictionaryRepresentation(send(w, "objectForKey:", LibIytmPill.window_bounds), pointerof(r))
+    next unless r.origin.x == f.origin.x && r.origin.y == top && r.size.w == f.size.w && r.size.h == f.size.h
+    layer = send(w, "objectForKey:", LibIytmPill.window_layer)
+    full = layer.address != 0 && send_i64(layer, "integerValue") >= 0
+  end
+  LibMac.CFRelease(list)
+  full
+end
+
+# iytm's window to the front, out of the Dock if it was minimised.
+pub def bring(main : Kilim::Window::Window) : Nil
+  send(main.handle, "deminiaturize:", null) if ask(main.handle, "isMiniaturized")
+  main.show
+  nil
+end

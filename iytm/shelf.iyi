@@ -168,6 +168,15 @@ pub class ShelfView < Widget
     invalidate
   end
 
+  # The shelf at *y* moved along with a swipe of *dx* points, or by that many
+  # notches of the wheel; false when there is none, or it all fits.
+  pub def swipe(y : Float32, dx : Float32, notches : Bool) : Bool
+    k = shelf_at(y)
+    return false if k < 0 || max_offset(k) <= 0
+    scroll_to(k, (@offsets[k]? || 0_f32) - (notches ? dx * (CARD + GAP) : dx))
+    true
+  end
+
   # The left and right arrows of shelf k: in its title row, or over the
   # middle of its covers when it has no title (a search's).
   def arrows(k : Int32, top : Float32) : Tuple(Rect, Rect)

@@ -1,0 +1,77 @@
+# What the Mac modules need of the Objective-C runtime beside kilim's own
+# helpers (kilim/cocoa): a class whose methods are iyi's, and blocks.
+
+@[Unsafe("makes Objective-C classes and blocks out of iyi functions, in memory the collector does not own")]
+module iytm/mac/objc
+
+import github.com/tuntii/kilim/kilim/cocoa::*
+
+lib ::LibIytmObjc
+  # Apple's Block_literal, with one pointer held.
+  struct Block
+    isa : Void*
+    flags : Int32
+    reserved : Int32
+    invoke : Void*
+    descriptor : UInt64*
+    held : Void*
+  end
+
+  $global_block = _NSConcreteGlobalBlock : Void*
+
+  fun calloc(count : UInt64, size : UInt64) : Void*
+end
+
+# BLOCK_IS_GLOBAL: copied and released by whoever takes it, it stays as it is.
+BLOCK_IS_GLOBAL = 1 << 28
+
+# A block that calls *invoke*, a C function (`imp`), with itself first and the
+# block's own arguments after; `held` gives back what it was made with. It is
+# never freed here: who made it knows when nobody calls it any more.
+pub def block(invoke : Void*, held : Void*) : Void*
+  b = LibIytmObjc.calloc(1_u64, sizeof(LibIytmObjc::Block).to_u64).as(LibIytmObjc::Block*)
+  d = LibIytmObjc.calloc(2_u64, 8_u64).as(UInt64*)
+  d[1] = sizeof(LibIytmObjc::Block).to_u64
+  b.value.isa = pointerof(LibIytmObjc.global_block).as(Void*)
+  b.value.flags = BLOCK_IS_GLOBAL
+  b.value.invoke = invoke
+  b.value.descriptor = d
+  b.value.held = held
+  b.as(Void*)
+end
+
+# What a block made here holds.
+pub def held(block : Void*) : Void*
+  block.as(LibIytmObjc::Block*).value.held
+end
+
+# An object of a new class *name*, whose *methods* are selectors, C functions
+# (`imp`) and their type encodings. It lives as long as the program.
+pub def object(name : String, methods : Array(Tuple(String, Void*, String))) : Void*
+  c = LibMac.objc_allocateClassPair(cls("NSObject"), name, 0_u64)
+  mac_fatal("no class #{name}") if c.address == 0
+  methods.each { |m| LibMac.class_addMethod(c, sel(m[0]), m[1], m[2]) }
+  LibMac.objc_registerClassPair(c)
+  send(send(c, "alloc"), "init")
+end
+
+# [obj name] for a method that answers yes or no.
+pub def ask(obj : Void*, name : String) : Bool
+  msg(Proc(Void*, Void*, Bool)).call(obj, sel(name))
+end
+
+pub def send(obj : Void*, name : String, a : Void*, b : Void*) : Void*
+  msg(Proc(Void*, Void*, Void*, Void*, Void*)).call(obj, sel(name), a, b)
+end
+
+pub def send_int(obj : Void*, name : String, a : Int64) : Void*
+  msg(Proc(Void*, Void*, Int64, Void*)).call(obj, sel(name), a)
+end
+
+pub def ns_app : Void*
+  send(cls("NSApplication"), "sharedApplication")
+end
+
+pub def number(v : Float64) : Void*
+  msg(Proc(Void*, Void*, Float64, Void*)).call(cls("NSNumber"), sel("numberWithDouble:"), v)
+end

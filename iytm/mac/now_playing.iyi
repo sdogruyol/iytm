@@ -1,0 +1,232 @@
+# The Mac's Now Playing: Control Centre, the lock screen, the menu bar and
+# headphones show the playing song, its artist, album and cover, and where it
+# is; their buttons, the bar dragged and the keyboard's media keys come back
+# as `Press`es. What iytm/smtc and the hotkeys of iytm/media_keys are on
+# Windows, with the same calls for the song.
+#
+# The system may call a button's handler, and ask for the cover, on any
+# thread. iyi does not know those, so the functions called there only hand
+# the call on to the window's thread, or read one word of memory.
+
+@[Unsafe("sends MediaPlayer's shared objects the song, and gives them an object and blocks to call")]
+module iytm/mac/now_playing
+
+import std/time::{Time}
+import github.com/tuntii/kilim
+import github.com/tuntii/kilim/kilim/cocoa::*
+import github.com/tuntii/kilim/kilim/inbox::{Inbox}
+import iytm/media_keys::{MediaKey}
+import iytm/mac/objc::*
+
+@[Link(framework: "MediaPlayer")]
+lib ::LibIytmPlaying
+  fun pthread_main_np : Int32
+
+  $title = MPMediaItemPropertyTitle : Void*
+  $artist = MPMediaItemPropertyArtist : Void*
+  $album = MPMediaItemPropertyAlbumTitle : Void*
+  $duration = MPMediaItemPropertyPlaybackDuration : Void*
+  $artwork = MPMediaItemPropertyArtwork : Void*
+  $elapsed = MPNowPlayingInfoPropertyElapsedPlaybackTime : Void*
+  $rate = MPNowPlayingInfoPropertyPlaybackRate : Void*
+end
+
+# What `state=` takes: MPNowPlayingPlaybackState's numbers.
+pub CLOSED  = 0
+pub PLAYING = 1
+pub PAUSED  = 2
+pub STOPPED = 3
+
+# The cover's side, in points, as iytm/covers' panel_url asks for it.
+ART_SIDE = 544.0
+# Covers kept after another took their place: the system may still be reading
+# the last one.
+ARTS_KEPT = 3
+
+# A button pressed, or the bar dragged to *seek* milliseconds (else -1).
+pub struct Press
+  getter key : MediaKey
+  getter seek : Int32
+
+  def initialize(@key : MediaKey, @seek : Int32 = -1)
+  end
+end
+
+# The commands iytm takes, each with its key; None is the bar.
+COMMANDS = [
+  {"togglePlayPauseCommand", MediaKey::PlayPause},
+  {"playCommand", MediaKey::Play},
+  {"pauseCommand", MediaKey::Pause},
+  {"stopCommand", MediaKey::Stop},
+  {"nextTrackCommand", MediaKey::Next},
+  {"previousTrackCommand", MediaKey::Previous},
+  {"changePlaybackPositionCommand", MediaKey::None},
+]
+
+# Where presses go; for the window's thread.
+class Presses
+  property to : Inbox(Press)? = nil
+end
+
+PRESSES = Presses.new
+
+# On whatever thread the system chose: on to the window's, and 0, "done".
+def hand_on(target : Void*, event : Void*) : Int64
+  msg_any_thread(Proc(Void*, Void*, Void*, Void*, Bool, Nil)).call(target, sel("performSelectorOnMainThread:withObject:waitUntilDone:"),
+    sel("pressed:"), event, false)
+  0_i64
+end
+
+# The picture at *url*, for the thread the system asks on: one of its own, as
+# it may wait for the network. On the window's there is none rather than that.
+def fetched(url : Void*) : Void*
+  none = Pointer(Void).new(0_u64)
+  return none if LibIytmPlaying.pthread_main_np != 0
+  call = msg_any_thread(Proc(Void*, Void*, Void*))
+  image = msg_any_thread(Proc(Void*, Void*, Void*, Void*)).call(call.call(cls("NSImage"), sel("alloc")), sel("initWithContentsOfURL:"), url)
+  image.address == 0 ? none : call.call(image, sel("autorelease"))
+end
+
+# On the window's thread.
+def pressed(event : Void*) : Nil
+  to = PRESSES.to
+  return if to.nil?
+  command = send(event, "command")
+  centre = send(cls("MPRemoteCommandCenter"), "sharedCommandCenter")
+  COMMANDS.each do |name, key|
+    next unless send(centre, name).address == command.address
+    if key.none?
+      to.send(Press.new(key, (send_f64(event, "positionTime") * 1000).to_i))
+    else
+      to.send(Press.new(key))
+    end
+  end
+  nil
+end
+
+pub class Panel
+  @shown_id = ""
+  @shown_art = ""
+  @title = ""
+  @artist = ""
+  @album = ""
+  @state = CLOSED
+  # The bar as it was last told, and when.
+  @told_length = -1.0
+  @told_at = 0.0
+  @told_when = Time.monotonic
+  @told_playing = false
+  # The cover shown, and it with those before it.
+  @art = Pointer(Void).new(0_u64)
+  @arts = [] of Tuple(Void*, Void*)
+
+  def initialize(@centre : Void*)
+  end
+
+  # Takes the buttons, which go to *presses*.
+  def self.open(presses : Inbox(Press)) : Panel
+    PRESSES.to = presses
+    target = object("IytmPresses", [
+      {"take:", imp(->(o : Void*, s : Void*, e : Void*) { hand_on(o, e) }), "q@:@"},
+      {"pressed:", imp(->(o : Void*, s : Void*, e : Void*) { pressed(e); nil }), "v@:@"},
+    ])
+    centre = send(cls("MPRemoteCommandCenter"), "sharedCommandCenter")
+    COMMANDS.each do |name, _key|
+      send(send(centre, name), "addTarget:action:", target, sel("take:"))
+    end
+    Panel.new(send(cls("MPNowPlayingInfoCenter"), "defaultCenter"))
+  end
+
+  # The song on the panel; *art* an https address its cover is fetched from
+  # when the system asks for it, or "" for none. Changes nothing when the song
+  # is shown already.
+  def show(id : String, title : String, artist : String, album : String, art : String) : Nil
+    return if id == @shown_id && art == @shown_art
+    @shown_id = id
+    @title = title
+    @artist = artist
+    @album = album
+    @art = artwork(art) if art != @shown_art
+    @shown_art = art
+    @told_length = -1.0
+    tell
+    nil
+  end
+
+  # Nothing playing: the panel lets go of iytm.
+  def clear : Nil
+    return if @shown_id.empty? && @state == CLOSED
+    @shown_id = ""
+    @shown_art = ""
+    @art = null
+    @told_length = -1.0
+    send(@centre, "setNowPlayingInfo:", null)
+    self.state = CLOSED
+    nil
+  end
+
+  # PLAYING, PAUSED, STOPPED or CLOSED: the panel's play/pause button follows it.
+  def state=(s : Int32) : Int32
+    unless s == @state
+      @state = s
+      send_int(@centre, "setPlaybackState:", s.to_i64)
+    end
+    s
+  end
+
+  # Where the song is, of how long, for the panel's bar. The system moves the
+  # bar on by itself while the song plays, so it is told again only when the
+  # song or its state changes, or when it was moved.
+  def timeline(length : Float64, at : Float64, playing : Bool) : Nil
+    return if length <= 0
+    since = (Time.monotonic - @told_when).total_seconds
+    expected = @told_at + (@told_playing ? since : 0.0)
+    return if length == @told_length && playing == @told_playing && (at - expected).abs < 1.5
+    @told_length = length
+    @told_at = at.clamp(0.0, length)
+    @told_when = Time.monotonic
+    @told_playing = playing
+    tell
+    nil
+  end
+
+  # All that is known of the song: the system takes it whole.
+  def tell : Nil
+    info = send(cls("NSMutableDictionary"), "dictionary")
+    put(info, LibIytmPlaying.title, nsstring(@title))
+    put(info, LibIytmPlaying.artist, nsstring(@artist))
+    put(info, LibIytmPlaying.album, nsstring(@album))
+    put(info, LibIytmPlaying.artwork, @art) unless @art.address == 0
+    if @told_length > 0
+      put(info, LibIytmPlaying.duration, number(@told_length))
+      put(info, LibIytmPlaying.elapsed, number(@told_at))
+    end
+    put(info, LibIytmPlaying.rate, number(@told_length > 0 && @told_playing ? 1.0 : 0.0))
+    send(@centre, "setNowPlayingInfo:", info)
+    nil
+  end
+
+  def put(info : Void*, key : Void*, value : Void*) : Nil
+    send(info, "setObject:forKey:", value, key)
+    nil
+  end
+
+  # A cover the system fetches from *url* when it wants to show it. Null for
+  # none.
+  def artwork(url : String) : Void*
+    return null if url.empty?
+    at = send(cls("NSURL"), "URLWithString:", nsstring(url))
+    return null if at.address == 0
+    send(at, "retain")
+    asked = block(imp(->(b : Void*, w : Float64, h : Float64) { fetched(held(b)) }), at)
+    art = msg(Proc(Void*, Void*, Float64, Float64, Void*, Void*)).call(send(cls("MPMediaItemArtwork"), "alloc"),
+      sel("initWithBoundsSize:requestHandler:"), ART_SIDE, ART_SIDE, asked)
+    @arts << {art, at}
+    if @arts.size > ARTS_KEPT
+      gone = @arts.shift
+      send(gone[0], "release")
+      send(gone[1], "release")
+    end
+    art
+  end
+end

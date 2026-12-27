@@ -1,0 +1,350 @@
+# Sound out of the Mac's output device through an Audio Queue: what
+# iytm/audio/wasapi is on Windows, with the same calls. The app hands it
+# interleaved 32-bit float frames at its own rate; the queue converts them to
+# what the device wants, so nothing here resamples.
+#
+# A queue stays on the device it was opened on, also once the Mac plays to
+# another: `default?` says so, and the caller opens a new Output.
+#
+# The queue gives each buffer back on a thread of its own, which iyi does not
+# know and where no iyi code may run. So what it calls is a function of the
+# system's that adds one to a counter. The buffers come back in the order they
+# went, so the counter says which are free.
+#
+# An Output is for one thread at a time.
+
+@[Unsafe("binds AudioToolbox and CoreAudio to play PCM, and keeps the queue's counter in memory of its own")]
+module iytm/audio/coreaudio
+
+import std/int
+import std/time::{Time}
+
+@[Link(framework: "AudioToolbox")]
+@[Link(framework: "CoreAudio")]
+@[Link(framework: "CoreFoundation")]
+lib ::LibIytmAudio
+  struct Format
+    rate : Float64
+    id : UInt32
+    flags : UInt32
+    bytes_per_packet : UInt32
+    frames_per_packet : UInt32
+    bytes_per_frame : UInt32
+    channels : UInt32
+    bits : UInt32
+    reserved : UInt32
+  end
+
+  struct Buffer
+    capacity : UInt32
+    data : Void*
+    size : UInt32
+    user : Void*
+  end
+
+  struct Address
+    selector : UInt32
+    scope : UInt32
+    element : UInt32
+  end
+
+  fun AudioQueueNewOutput(format : Format*, done : Void*, user : Void*, loop : Void*, mode : Void*, flags : UInt32, queue : Void**) : Int32
+  fun AudioQueueAllocateBuffer(queue : Void*, bytes : UInt32, buffer : Buffer**) : Int32
+  fun AudioQueueEnqueueBuffer(queue : Void*, buffer : Buffer*, packets : UInt32, descriptions : Void*) : Int32
+  fun AudioQueueSetProperty(queue : Void*, id : UInt32, data : Void*, size : UInt32) : Int32
+  fun AudioQueueStart(queue : Void*, at : Void*) : Int32
+  fun AudioQueuePause(queue : Void*) : Int32
+  fun AudioQueueStop(queue : Void*, now : UInt8) : Int32
+  fun AudioQueueDispose(queue : Void*, now : UInt8) : Int32
+  fun AudioObjectGetPropertyData(object : UInt32, address : Address*, qualifier_size : UInt32, qualifier : Void*, size : UInt32*, data : Void*) : Int32
+  fun CFRelease(object : Void*) : Nil
+  fun dlsym(handle : Void*, name : UInt8*) : Void*
+  fun calloc(count : UInt64, size : UInt64) : Void*
+  fun free(block : Void*) : Nil
+end
+
+LINEAR_PCM = 0x6c70636d_u32 # 'lpcm'
+# kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked
+FLOAT_PACKED = 9_u32
+CURRENT_DEVICE = 0x61716364_u32 # 'aqcd'
+SYSTEM_OBJECT  = 1_u32
+DEFAULT_OUTPUT = 0x644f7574_u32 # 'dOut'
+DEVICE_UID     = 0x75696420_u32 # 'uid '
+DEVICE_ALIVE   = 0x6c69766e_u32 # 'livn'
+SCOPE_GLOBAL   = 0x676c6f62_u32 # 'glob'
+RTLD_DEFAULT   = 0xFFFFFFFFFFFFFFFE_u64
+
+# Frames the queue holds: 200 ms at 48 kHz, as the WASAPI buffer does.
+HELD_FRAMES = 9600
+# Frames one of its buffers takes at most: 20 ms, one write of the engine's.
+SLOT_FRAMES = 960
+# Room for less than this is no room yet: many small buffers would run out.
+LEAST_FRAMES = 240
+SLOTS = HELD_FRAMES // LEAST_FRAMES + 8
+# With sound queued and playing, a buffer comes back every 20 ms. None for
+# this long, and the queue has stopped: the Mac slept, or its driver hangs.
+STALLED_MS = 2000.0
+
+def none : Void*
+  Pointer(Void).new(0_u64)
+end
+
+def refusal(what : String, code : Int32) : String
+  "#{what} failed: 0x#{code.unsafe_to_u32.to_s(16)}"
+end
+
+# A 32-bit property of a device or of the system; nil when it has none.
+def number_of(object : UInt32, selector : UInt32) : UInt32?
+  at = LibIytmAudio::Address.new
+  at.selector = selector
+  at.scope = SCOPE_GLOBAL
+  at.element = 0_u32
+  size = 4_u32
+  value = 0_u32
+  code = LibIytmAudio.AudioObjectGetPropertyData(object, pointerof(at), 0_u32, none, pointerof(size), pointerof(value).as(Void*))
+  code == 0 ? value : nil
+end
+
+# The device the Mac plays to now; 0 when there is none.
+def default_device : UInt32
+  number_of(SYSTEM_OBJECT, DEFAULT_OUTPUT) || 0_u32
+end
+
+# The device's name for itself, a CFString the caller releases; null when it
+# has none.
+def uid_of(device : UInt32) : Void*
+  at = LibIytmAudio::Address.new
+  at.selector = DEVICE_UID
+  at.scope = SCOPE_GLOBAL
+  at.element = 0_u32
+  size = 8_u32
+  uid = none
+  code = LibIytmAudio.AudioObjectGetPropertyData(device, pointerof(at), 0_u32, none, pointerof(size), pointerof(uid).as(Void*))
+  code == 0 ? uid : none
+end
+
+pub class Output
+  getter rate : Int32
+  getter channels : Int32
+  # Frames the queue holds.
+  getter buffer_frames : Int32 = HELD_FRAMES
+
+  def initialize(@queue : Void*, @device : UInt32, @back : Int32*, @slots : Array(LibIytmAudio::Buffer*), @rate : Int32, @channels : Int32)
+    @held = Array(Int32).new(@slots.size, 0)
+    @moved_at = Time.monotonic
+  end
+
+  # The default output device, set up for float frames at *rate* with
+  # *channels*. Answers why when there is no device or it refuses.
+  pub def self.open(rate : Int32 = 48000, channels : Int32 = 2) : Output | String
+    device = default_device
+    return "no output device" if device == 0
+    count = LibIytmAudio.dlsym(Pointer(Void).new(RTLD_DEFAULT), "OSAtomicIncrement32Barrier")
+    return "no OSAtomicIncrement32Barrier" if count.address == 0
+
+    frame = (channels * 4).to_u32
+    format = LibIytmAudio::Format.new
+    format.rate = rate.to_f64
+    format.id = LINEAR_PCM
+    format.flags = FLOAT_PACKED
+    format.bytes_per_packet = frame
+    format.frames_per_packet = 1_u32
+    format.bytes_per_frame = frame
+    format.channels = channels.to_u32
+    format.bits = 32_u32
+    # Starts at 0. Not the collector's memory: only the queue points at it.
+    back = LibIytmAudio.calloc(1_u64, 4_u64).as(Int32*)
+    queue = none
+    code = LibIytmAudio.AudioQueueNewOutput(pointerof(format), count, back.as(Void*), none, none, 0_u32, pointerof(queue))
+    if code != 0
+      LibIytmAudio.free(back.as(Void*))
+      return refusal("AudioQueueNewOutput", code)
+    end
+    why = prepare(queue, device, frame, slots = [] of LibIytmAudio::Buffer*)
+    if why
+      LibIytmAudio.AudioQueueDispose(queue, 1_u8)
+      LibIytmAudio.free(back.as(Void*))
+      return why
+    end
+    Output.new(queue, device, back, slots, rate, channels)
+  end
+
+  # Ties *queue* to *device* and makes its buffers; nil, or why not. Untied it
+  # would move to another device by itself, and lose its place on the way.
+  def self.prepare(queue : Void*, device : UInt32, frame : UInt32, slots : Array(LibIytmAudio::Buffer*)) : String?
+    uid = uid_of(device)
+    return "the output device has no name" if uid.address == 0
+    code = LibIytmAudio.AudioQueueSetProperty(queue, CURRENT_DEVICE, pointerof(uid).as(Void*), 8_u32)
+    LibIytmAudio.CFRelease(uid)
+    return refusal("AudioQueueSetProperty(CurrentDevice)", code) if code != 0
+    SLOTS.times do
+      buffer = Pointer(LibIytmAudio::Buffer).new(0_u64)
+      code = LibIytmAudio.AudioQueueAllocateBuffer(queue, SLOT_FRAMES.to_u32 * frame, pointerof(buffer))
+      return refusal("AudioQueueAllocateBuffer", code) if code != 0
+      slots << buffer
+    end
+    nil
+  end
+
+  # Whether the Mac still plays to this device. Another one takes over when
+  # the user picks it, or when it is plugged in or connects.
+  pub def default? : Bool
+    now = default_device
+    # None at all: nothing to go to instead.
+    now == 0 || now == @device
+  end
+
+  # Takes in the buffers that came back since the last time.
+  def collect : Nil
+    # The counter goes round at 2^31, a year and more of music away.
+    came = @back.value
+    return if came == @seen
+    while @seen != came && @out > 0
+      @queued -= @held[@first]
+      @first = (@first + 1) % @slots.size
+      @out -= 1
+      @seen = @seen &+ 1
+    end
+    @moved_at = Time.monotonic
+    nil
+  end
+
+  # Frames that fit now; -1 when the device is gone.
+  pub def free_frames : Int32
+    collect
+    return -1 if @queue.address == 0 || (number_of(@device, DEVICE_ALIVE) || 0_u32) == 0
+    if @started && @out > 0 && (Time.monotonic - @moved_at).total_milliseconds > STALLED_MS
+      return -1
+    end
+    return 0 if @out == @slots.size
+    free = @buffer_frames - @queued
+    free < LEAST_FRAMES ? 0 : free
+  end
+
+  # Frames written but not played yet; of a device that is gone, those it
+  # had left when it was last heard of.
+  pub def queued_frames : Int32
+    collect
+    @queued
+  end
+
+  # Copies *frames* interleaved frames from samples[offset..]; *frames* must
+  # not be more than `free_frames`. Starts the queue on the first write. false
+  # when the device takes none, or does not start: then nothing of them is
+  # queued.
+  pub def write(samples : Array(Float32), offset : Int32, frames : Int32) : Bool
+    done = 0
+    while done < frames
+      n = frames - done < SLOT_FRAMES ? frames - done : SLOT_FRAMES
+      return false unless put(samples, offset + done * @channels, n)
+      done += n
+    end
+    return true if frames <= 0 || @started || start
+    reset
+    false
+  end
+
+  # One buffer's worth.
+  def put(samples : Array(Float32), offset : Int32, frames : Int32) : Bool
+    return false if @queue.address == 0 || @out == @slots.size
+    at = (@first + @out) % @slots.size
+    buffer = @slots[at]
+    dst = buffer.value.data.as(Float32*)
+    n = frames * @channels
+    i = 0
+    while i < n
+      dst[i] = samples[offset + i]
+      i += 1
+    end
+    buffer.value.size = (n * 4).to_u32
+    return false if LibIytmAudio.AudioQueueEnqueueBuffer(@queue, buffer, 0_u32, none) != 0
+    # Nothing was playing: the wait for a buffer starts here.
+    @moved_at = Time.monotonic if @out == 0
+    @held[at] = frames
+    @out += 1
+    @queued += frames
+    true
+  end
+
+  # false when the device refuses.
+  pub def start : Bool
+    @moved_at = Time.monotonic
+    @started = @queue.address != 0 && LibIytmAudio.AudioQueueStart(@queue, none) == 0
+  end
+
+  # Holds the sound where it is; `start` goes on from there.
+  pub def stop : Nil
+    LibIytmAudio.AudioQueuePause(@queue) if @started && @queue.address != 0
+    @started = false
+    nil
+  end
+
+  # Drops what was written and not yet played (for a seek or a skip). The
+  # queue gives every buffer back before this returns.
+  pub def reset : Nil
+    LibIytmAudio.AudioQueueStop(@queue, 1_u8) if @queue.address != 0 && (@started || @out > 0)
+    @started = false
+    collect
+    nil
+  end
+
+  pub def close : Nil
+    return if @queue.address == 0
+    # Now, not once all is played; its buffers go with it, and after this it
+    # calls nobody, so the counter may go too.
+    LibIytmAudio.AudioQueueDispose(@queue, 1_u8)
+    LibIytmAudio.free(@back.as(Void*))
+    @queue = none
+    @back = pointerof(@closed)
+    @seen = 0
+    @out = 0
+    @started = false
+    nil
+  end
+
+  # Writes all of *samples* (interleaved), waiting for room as the device
+  # plays. false when the device went away.
+  pub def play(samples : Array(Float32)) : Bool
+    total = samples.size // @channels
+    done = 0
+    while done < total
+      free = free_frames
+      return false if free < 0
+      n = free < total - done ? free : total - done
+      if n > 0
+        return false unless write(samples, done * @channels, n)
+        done += n
+      else
+        sleep 10
+      end
+    end
+    true
+  end
+
+  # Waits until everything written has been played, or the device is gone.
+  pub def drain : Nil
+    while free_frames >= 0 && @queued > 0
+      sleep 10
+    end
+    nil
+  end
+
+  @queue : Void*
+  @device : UInt32
+  # How many buffers came back, counted by the queue; how many of them were
+  # taken in here.
+  @back : Int32*
+  @seen : Int32 = 0
+  # What @back points at once the queue is gone.
+  @closed : Int32 = 0
+  # The buffers, used in turn: the first one out, how many are out, and the
+  # frames in each.
+  @slots : Array(LibIytmAudio::Buffer*)
+  @first : Int32 = 0
+  @out : Int32 = 0
+  @held : Array(Int32)
+  @queued : Int32 = 0
+  @started : Bool = false
+  # When a buffer last came back, or the first of them went.
+  @moved_at : Time::Span
+end
