@@ -1,0 +1,246 @@
+# The playing song in place of the list in the middle: its cover as large as
+# fits, its title and artist, and, when its lyrics are timed, the line
+# being sung between the one before and the one after. It opens with a click on
+# the player bar's cover, or by itself when nobody has touched iytm for a while
+# (App#tick), and stays until it is closed: a click on it, Escape, or going
+# anywhere else.
+
+module iytm/now_screen
+
+import std/math::{Math}
+import std/time::{Time}
+import github.com/tuntii/kilim/kilim/geom::{Rect, Size}
+import github.com/tuntii/kilim/kilim/canvas::{Canvas, Color, Font}
+import github.com/tuntii/kilim/kilim/event::*
+import github.com/tuntii/kilim/kilim/widget::*
+import iytm/covers::{Covers}
+import iytm/fit::{fit}
+import iytm/icons
+import iytm/lyrics::{Line}
+import iytm/ui::{draw_cover}
+
+# On the cover's dark colours in either theme, as on the island.
+INK = Color.new(16_u8, 16_u8, 20_u8)
+TEXT = Color.new(255_u8, 255_u8, 255_u8)
+DIM = Color.new(255_u8, 255_u8, 255_u8, 170_u8)
+FAINT = Color.new(255_u8, 255_u8, 255_u8, 110_u8)
+TITLE = Font.new(30_f32, true)
+ARTIST = Font.new(17_f32)
+SUNG = Font.new(23_f32, true)
+WORD = Font.new(14.5_f32, true)
+SUNG_LONG = Font.new(17_f32, true)
+PAD = 32_f32
+# From one line of the lyrics to the next, and how long the move takes (ms).
+PITCH = 38_f32
+SLIDE_MS = 380.0
+# The cover is no larger than this, and left out when there is less room.
+MOST = 520_f32
+LEAST = 96_f32
+
+# The place in *lines* of the one sung at *ms*: -1 before the first.
+pub def line_at(lines : Array(Line), ms : Int32) : Int32
+  at = -1
+  lines.each_with_index do |l, i|
+    break if l.start < 0 || l.start > ms
+    at = i
+  end
+  at
+end
+
+pub class NowScreen < Widget
+  getter title : String = ""
+  getter artist : String = ""
+  getter at : Int32 = -1
+  property art : Covers? = nil
+  property on_close : (-> Nil)? = nil
+  # A click on the button under the note, which reads @action.
+  property on_action : (-> Nil)? = nil
+  @letter = ""
+  @thumb = ""
+  @lines = [] of Line
+  # What stands in for the lyrics when no line can be followed.
+  @note = ""
+  @action = ""
+  @button : Rect? = nil
+  @on_button = false
+  # Which line is in the middle: between two while it moves, from @from at
+  # @since to @at.
+  @pos = -1.0
+  @from = -1.0
+  @since : Time::Span = Time.monotonic
+
+  def initialize
+    self.sizing = Sizing.fill
+  end
+
+  # The song on show, with its lyrics when they are timed (else none, and a
+  # note) and the line being sung. Drawn again only when something of it
+  # changed. The next line slides in when *slide*; a jump goes there at once.
+  pub def set(title : String, artist : String, letter : String, thumb : String, lines : Array(Line), at : Int32, note : String = "", action : String = "", slide : Bool = true) : Nil
+    same = title == @title && artist == @artist && thumb == @thumb && lines.size == @lines.size && note == @note && action == @action
+    return if same && at == @at
+    if same && slide && (at - @at).abs == 1
+      @from = @pos
+      @since = Time.monotonic
+    else
+      @pos = at.to_f64
+      @from = @pos
+    end
+    @note = note
+    @action = action
+    @title = title
+    @artist = artist
+    @letter = letter
+    @thumb = thumb
+    @lines = lines
+    @at = at
+    invalidate
+  end
+
+  pub def timed? : Bool
+    !@lines.empty?
+  end
+
+  pub def moving? : Bool
+    @pos != @at.to_f64
+  end
+
+  # The lyrics on their way to the line being sung, as far as they are by now:
+  # fast at first, then slower.
+  pub def move : Nil
+    return unless moving?
+    k = ((Time.monotonic - @since).total_milliseconds / SLIDE_MS).clamp(0.0, 1.0)
+    left = (1.0 - k) * (1.0 - k) * (1.0 - k)
+    @pos = k >= 1.0 ? @at.to_f64 : @at + (@from - @at) * left
+    invalidate
+  end
+
+  pub def preferred(c : Canvas) : Size
+    Size.new(320_f32, 240_f32)
+  end
+
+  pub def focusable? : Bool
+    true
+  end
+
+  pub def draw(c : Canvas) : Nil
+    b = bounds
+    @button = nil
+    c.fill_round_rect(b, 16_f32, INK)
+    if (a = @art) && !@thumb.empty? && (back = a.backdrop(@thumb))
+      c.draw_image(back, b, 16_f32)
+    end
+    k = 20_f32
+    Iytm::Icons.draw(c, "close", Rect.new(b.x + b.w - k - 18, b.y + 18, k, k), hovered ? TEXT : DIM)
+    room = b.w - 2 * PAD
+    return if room <= 0
+    words = c.line_height(TITLE) + 4 + c.line_height(ARTIST)
+    # The same room with lyrics or without, so the cover keeps its size.
+    sung = 22 + 3 * PITCH
+    # In a low window the lyrics go before the cover does.
+    sung = 0_f32 if b.h - 2 * PAD - words - 22 - sung < LEAST
+    side = Math.min(Math.min(b.h - 2 * PAD - words - 22 - sung, room), MOST).floor
+    side = 0_f32 if side < LEAST
+    y = b.y + (b.h - side - (side > 0 ? 22 : 0) - words - sung) / 2
+    if side > 0
+      r = Rect.new((b.x + (b.w - side) / 2).round, y.round, side, side)
+      c.shadow(r, 14_f32, 0_f32, 14_f32, 40_f32, 0_f32, Color.new(0_u8, 0_u8, 0_u8, 100_u8))
+      draw_cover(c, r, @letter, @thumb, @art, 14_f32)
+      y += side + 22
+    end
+    y = centred(c, @title, y, room, TITLE, TEXT) + 4
+    y = centred(c, @artist, y, room, ARTIST, DIM)
+    return if sung == 0
+    y += 22
+    if @lines.empty?
+      if @action.empty?
+        centred(c, @note, y + PITCH, room, ARTIST, FAINT)
+      else
+        centred(c, @note, y + 14, room, ARTIST, DIM)
+        w = Math.min(c.measure(@action, WORD).w + 40, room)
+        r = Rect.new((b.x + (b.w - w) / 2).round, (y + 54).round, w, 36_f32)
+        c.fill_round_rect(r, 18_f32, Color.new(255_u8, 255_u8, 255_u8, @on_button ? 60_u8 : 32_u8))
+        centred(c, @action, r.y + (r.h - c.line_height(WORD)) / 2, w - 16, WORD, TEXT)
+        @button = r
+      end
+      return
+    end
+    c.push_clip(Rect.new(b.x, y, b.w, 3 * PITCH))
+    first = @pos.floor.to_i - 1
+    (first..(first + 4)).each do |i|
+      next if i < 0
+      l = @lines[i]?
+      next if l.nil? || l.text.empty?
+      # Brightest in the middle, gone a line and a half away from it.
+      far = (i - @pos).abs
+      a = far <= 1.0 ? 255 - 150 * far : 105 - 210 * (far - 1.0)
+      next if a <= 0
+      f = c.measure(l.text, SUNG).w > room ? SUNG_LONG : SUNG
+      row = y + PITCH * (1 + i - @pos).to_f32
+      centred(c, l.text, row + (PITCH - c.line_height(f)) / 2, room, f, Color.new(255_u8, 255_u8, 255_u8, a.to_u8))
+    end
+    c.pop_clip
+    nil
+  end
+
+  # *s* in the middle of the row at *y*; the next row's y.
+  def centred(c : Canvas, s : String, y : Float32, room : Float32, f : Font, col : Color) : Float32
+    t = fit(c, s, room, f)
+    c.text(bounds.x + (bounds.w - c.measure(t, f).w) / 2, y, t, col, f) unless t.empty?
+    y + c.line_height(f)
+  end
+
+  def on_button?(x : Float32, y : Float32) : Bool
+    (r = @button) ? r.contains?(x, y) : false
+  end
+
+  pub def pointer_move(x : Float32, y : Float32) : Bool
+    on = on_button?(x, y)
+    return false if on == @on_button
+    @on_button = on
+    invalidate
+    true
+  end
+
+  pub def hovered=(v : Bool) : Nil
+    return if v == hovered
+    super
+    @on_button = false unless v
+    invalidate
+  end
+
+  pub def handle(e : Event, ui : Context) : Bool
+    case e
+    when MouseMove
+      pointer_move(e.x, e.y)
+      false
+    when MouseDown
+      return false unless e.button.left?
+      self.pressed = true
+      true
+    when MouseUp
+      return false unless pressed
+      self.pressed = false
+      if on_button?(e.x, e.y)
+        if f = @on_action
+          f.call
+        end
+      elsif bounds.contains?(e.x, e.y)
+        close
+      end
+      true
+    when KeyDown
+      return false unless e.key.escape?
+      close
+      true
+    else
+      false
+    end
+  end
+
+  def close : Nil
+    if f = @on_close
+      f.call
+    end
+  end
+end

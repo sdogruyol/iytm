@@ -166,6 +166,11 @@ pub class Library
   property autoplay : Bool = true
   # Songs brought to YouTube's target loudness.
   property normalize : Bool = true
+  # What is typed in the search box is sent to YouTube Music as it is typed,
+  # for its suggestions. Off unless the user turns it on.
+  property suggest : Bool = false
+  # Whether the playing song takes the place of the list when nobody touches iytm.
+  property big : Bool = true
   # Seconds the next song fades in over; 0 plays them back to back.
   property crossfade : Int32 = 0
   # When the island at the top of the screen shows: 0 never (the default), 1 while iytm's
@@ -299,6 +304,12 @@ pub class Library
     end
     if nz = h["normalize"]?
       @normalize = nz.as_bool? != false
+    end
+    if sg = h["suggest"]?
+      @suggest = sg.as_bool? == true
+    end
+    if bg = h["big"]?
+      @big = bg.as_bool? != false
     end
     @queue = tracks(h["queue"]?)
     @current = int(h["current"]?, -1)
@@ -443,6 +454,8 @@ pub class Library
     @searches = b.searches
     @autoplay = b.autoplay
     @normalize = b.normalize
+    @suggest = b.suggest
+    @big = b.big
     @crossfade = b.crossfade
     @island = b.island
     @lang = b.lang
@@ -495,6 +508,8 @@ pub class Library
       io << %(,\n  "repeat":) << @repeat
       io << %(,\n  "autoplay":) << @autoplay
       io << %(,\n  "normalize":) << @normalize
+      io << %(,\n  "suggest":) << @suggest
+      io << %(,\n  "big":) << @big
       io << %(,\n  "crossfade":) << @crossfade
       io << %(,\n  "island":) << @island
       io << %(,\n  "current":) << @current

@@ -28,6 +28,10 @@ TAB_MASK = "contents.singleColumnMusicWatchNextResultsRenderer.tabbedRenderer.wa
 TIMED_MASK = "contents.elementRenderer.newElement.type.componentType.model.timedLyricsModel.lyricsData(timedLyricsData,sourceMessage)"
 PLAIN_MASK = "contents.sectionListRenderer.contents.musicDescriptionShelfRenderer(description,footer)"
 
+# The Android client's answer has no lyrics in it about one time in three, for
+# songs that have them; asked again at once, it does.
+TRIES = 4
+
 # One line of lyrics; start is when it is sung, in milliseconds, or -1 when
 # the lyrics are not synced. An empty text is the gap between verses.
 pub struct Line
@@ -69,9 +73,11 @@ pub def fetch(id : String, lines : Lines? = nil) : String
   return tabs if tabs.starts_with?("!")
   browse = lyrics_tab(tabs)
   return "" if browse.empty?
-  timed = post(%({"context":{"client":{"clientName":"ANDROID_MUSIC","clientVersion":"#{ANDROID_VERSION}","hl":"en","gl":"US","androidSdkVersion":34}},) +
-               %("browseId":#{JSON.to_json(browse)}}), BROWSE, ANDROID_AGENT, TIMED_MASK, lines)
-  return timed if timed.starts_with?("!") || timed.includes?("timedLyricsData")
+  TRIES.times do
+    timed = post(%({"context":{"client":{"clientName":"ANDROID_MUSIC","clientVersion":"#{ANDROID_VERSION}","hl":"en","gl":"US","androidSdkVersion":34}},) +
+                 %("browseId":#{JSON.to_json(browse)}}), BROWSE, ANDROID_AGENT, TIMED_MASK, lines)
+    return timed if timed.starts_with?("!") || timed.includes?("timedLyricsData")
+  end
   plain = post(%({"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"#{WEB_VERSION}","hl":"en","gl":"US"}},) +
                %("browseId":#{JSON.to_json(browse)}}), BROWSE, WEB_AGENT, PLAIN_MASK, lines)
   return plain if plain.starts_with?("!") || plain.includes?("musicDescriptionShelfRenderer")

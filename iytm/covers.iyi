@@ -34,6 +34,11 @@ pub SIDE = 240
 # third of the bytes, a quarter of the pixels to decode.
 SMALL = 120
 
+# From this size on (the playing song in the middle) a larger file is
+# asked for first, LARGE px or a video's 1280x720 still.
+LARGE_FROM = 480
+LARGE = 720
+
 # The covers kept on disk, at most.
 pub MAX_DISK = 50_000_000_i64
 # How long connecting may take, and a pause in an answer.
@@ -100,6 +105,11 @@ pub def small_url(url : String) : String
   url.sub("=w#{SIDE}-h#{SIDE}", "=w#{SMALL}-h#{SMALL}")
 end
 
+# The same cover as a larger file. Not every video has the still.
+pub def large_url(url : String) : String
+  url.sub("=w#{SIDE}-h#{SIDE}", "=w#{LARGE}-h#{LARGE}").sub("/mqdefault.jpg", "/hq720.jpg")
+end
+
 # A bigger cover for Windows' media panel, which fetches it itself: a 544 px
 # JPEG for an album cover, the 480x360 still for a video's; "" for none.
 pub def panel_url(thumb : String) : String
@@ -136,7 +146,13 @@ end
 def made(ask : Ask, dir : String, lines : Lines) : Fetched?
   most = 0
   ask.sizes.each { |s| most = s.px if s.px > most }
-  whole = square(fetch(ask.url, most, dir, lines))
+  whole = nil.as(Image?)
+  if most >= LARGE_FROM
+    large = large_url(ask.url)
+    data = kept(large, dir)
+    whole = square(data.empty? ? asked(large, dir, lines) : data)
+  end
+  whole ||= square(fetch(ask.url, most, dir, lines))
   return nil if whole.nil?
   cuts = [] of Image
   ask.sizes.each { |s| cuts << sized(whole, s) }

@@ -87,7 +87,9 @@ its own behind it.
 | **Cloudflare or Google** | That you look up the addresses of YouTube's servers |
 | **Anyone else** | Nothing. iytm sends no statistics and no crash reports |
 
-While you type in the search box, nothing is sent: it suggests from your own past searches.
+While you type in the search box, nothing is sent: it suggests from your own past searches. YouTube
+Music's own suggestions come only if you turn on **Search suggestions** in Settings, and then it is sent
+what you type.
 
 Nothing is synced, so take a backup now and then: **Back up…** in Settings writes all of it into
 one file.
@@ -99,6 +101,8 @@ one file.
 - **They follow the song,** line by line, with the line being sung lit up.
 - **Missed something?** Click a line and the song plays from there.
 - **Copy them all** with one click.
+- **Now playing view:** a large cover, the title and the line being sung. Click the cover in
+  the player bar, or leave iytm alone for 20 seconds; `Esc` closes it. *Settings* turns the second one off.
 - **Keep singing in another window:** the line is on the [island](#island) too.
 
 <img src="docs/shots/dark-lyrics.png" width="820" alt="The lyrics of the playing song, with the line being sung in white">

@@ -198,6 +198,9 @@ pub def shots(win : Kilim::Window::Window, app : App, island : IslandWindow, dir
     app.show(View::Home)
     app.main_list.selected = 2
     shot(win, app, dir, "#{theme}-home")
+    app.open_big
+    shot(win, app, dir, "#{theme}-now")
+    app.close_big
     app.show_playlist(0)
     shot(win, app, dir, "#{theme}-playlist")
     app.show(View::Liked)
