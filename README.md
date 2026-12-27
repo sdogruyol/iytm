@@ -4,7 +4,7 @@
 
 # iytm
 
-### The unofficial YouTube Music app for Windows and macOS.<br>5 MB on Windows, 6 MB on a Mac, 100% iyi.
+### The unofficial YouTube Music app for Windows and macOS.<br>5 MB on disk, 50 MB in memory on Windows, 100% iyi.
 
 **No Google sign-in, no account. Your likes, playlists and history stay on your computer.**
 
