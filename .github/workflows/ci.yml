@@ -299,10 +299,10 @@ jobs:
             iytm-mac.zip.sha256
           if-no-files-found: error
 
-  # A tag v* makes a GitHub Release with the exe and the Mac app that passed the
-  # checks above.
+  # A tag v* makes a GitHub Release with the exe that passed the checks above. It
+  # does not wait for the Mac app, which the job below adds.
   release:
-    needs: [build, mac]
+    needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -314,9 +314,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: iytm
-      - uses: actions/download-artifact@v4
-        with:
-          name: iytm-mac
       # The notes are docs/releases/<tag>.md when it is there, else the tag's message.
       # A release made by hand before is kept and gets the new files.
       - name: Publish
@@ -324,7 +321,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="$GITHUB_REF_NAME"
-          files="iytm.exe iytm.exe.sha256 iytm-mac.zip iytm-mac.zip.sha256 LICENSE THIRD-PARTY.txt"
+          files="iytm.exe iytm.exe.sha256 LICENSE THIRD-PARTY.txt"
           if gh release view "$tag" > /dev/null 2>&1; then
             gh release upload "$tag" $files --clobber
           elif [ -f "docs/releases/$tag.md" ]; then
@@ -332,3 +329,22 @@ jobs:
           else
             gh release create "$tag" $files --verify-tag --title "iytm ${tag#v}" --notes-from-tag
           fi
+
+  # The Mac app joins the release once its own checks have passed. When they fail,
+  # or GitHub has no Mac free, the release stays without it until the failed jobs
+  # are run again.
+  release-mac:
+    needs: [mac, release]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: iytm-mac
+      - name: Add the Mac app
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release upload "$GITHUB_REF_NAME" iytm-mac.zip iytm-mac.zip.sha256 --clobber

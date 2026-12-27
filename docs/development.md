@@ -220,9 +220,10 @@ and the exe as artifacts. A second job does the same on a Mac, as far as it appl
    compile `assets/iytm.res`.
 2. Tag the commit and push the tag: `git tag -a vX.Y.Z -m "iytm X.Y.Z"`, `git push origin vX.Y.Z`.
 
-CI refuses an exe whose version is not the tag's, and makes the GitHub release with the exe and
-the Mac app, their SHA-256, `LICENSE` and `THIRD-PARTY.txt`. The release notes are `docs/releases/vX.Y.Z.md` when it is
-there, else the tag's message.
+CI refuses an exe whose version is not the tag's, and makes the GitHub release with the exe, its
+SHA-256, `LICENSE` and `THIRD-PARTY.txt`. The release notes are `docs/releases/vX.Y.Z.md` when it is
+there, else the tag's message. The Mac app and its SHA-256 are added once the Mac job has passed. The
+release does not wait for them: if that job fails, run the failed jobs again.
 
 ## What YouTube can break
 
