@@ -12,7 +12,7 @@ One small app with no browser inside, written in [iyi](https://iyi.dev), which i
 
 <a href="https://github.com/sdogruyol/iytm/releases/latest/download/iytm.exe"><img src="assets/get.svg" width="330" alt="Download iytm.exe for Windows"></a> <a href="https://github.com/sdogruyol/iytm/releases/latest/download/iytm-mac.zip"><img src="assets/get-mac.svg" width="330" alt="Download iytm-mac.zip for macOS"></a>
 
-<sub>For 64-bit Windows 10 and 11, and macOS 12 or later on Apple silicon. Both warn you the first time: what to click [on Windows](#on-windows), [on a Mac](#on-a-mac)</sub>
+<sub>For 64-bit Windows 10 and 11, and in beta for macOS 12 or later on Apple silicon. Both warn you the first time: what to click [on Windows](#on-windows), [on a Mac](#on-a-mac)</sub>
 
 [Install](#install) · [Your data](#no-sign-in-and-your-data-stays-on-your-computer) · [Features](#features) · [Keys](#keys) · [Unofficial](#unofficial)
 
@@ -78,6 +78,8 @@ once more, as the exe is a new one.
 </details>
 
 ### On a Mac
+
+The Mac app is new and in beta. Something wrong with it? Please [say so](https://github.com/sdogruyol/iytm/issues).
 
 1. **[Download iytm-mac.zip](https://github.com/sdogruyol/iytm/releases/latest/download/iytm-mac.zip)**, open it, and drag **iytm** into Applications.
 2. **Open iytm. macOS did not let it?** Click **Done**. Then, in **System Settings**, **Privacy & Security**, click **Open Anyway**. It asks only the first time.
