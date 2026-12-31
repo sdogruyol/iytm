@@ -14,6 +14,7 @@ pub LANG_NAMES = ["English", "Türkçe"]
 # and the compiler's view of what other threads may reach is wider than that.
 @[SafeReach("set before the first parallel task starts, then only read")]
 EN = {
+  "nav.back"             => "Back",
   "nav.search"           => "Search",
   "nav.home"             => "Home",
   "home.sub"             => "From YouTube Music: mixes, hits and new releases",
@@ -260,6 +261,7 @@ EN = {
 
 @[SafeReach("set before the first parallel task starts, then only read")]
 TR = {
+  "nav.back"             => "Geri",
   "nav.search"           => "Ara",
   "nav.home"             => "Ana sayfa",
   "home.sub"             => "YouTube Music'ten: mix'ler, hitler ve yeni çıkanlar",

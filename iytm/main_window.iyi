@@ -77,6 +77,41 @@ pub FADES = [0, 2, 4, 6, 8, 12]
 
 # The engine silent this long (milliseconds) is stuck.
 STUCK_MS = 3000
+# How many earlier views the Back button keeps.
+pub BACK_LIMIT = 20
+
+# Where the main panel was, to go back to it without asking YouTube again.
+class Place
+  getter view : View
+  property pl : Int32
+  getter selected : Int32?
+  getter scroll : Float32
+  getter shelf_offsets : Array(Float32)
+  getter query : String
+  getter search_kind : String
+  getter results : Array(Track)
+  getter cards : Array(Iytm::Search::Card)
+  getter more_token : String
+  getter searching : Bool
+  getter page_id : String
+  getter page_name : String
+  getter page_artist : String
+  getter page_artist_id : String
+  getter page_year : String
+  getter page_thumb : String
+  getter page_tracks : Array(Track)
+  getter releases : Array(Iytm::Search::Release)
+  getter page_error : String
+  getter page_loading : Bool
+
+  def initialize(@view : View, @pl : Int32, @selected : Int32?, @scroll : Float32, @shelf_offsets : Array(Float32),
+                 @query : String, @search_kind : String, @results : Array(Track), @cards : Array(Iytm::Search::Card),
+                 @more_token : String, @searching : Bool, @page_id : String, @page_name : String,
+                 @page_artist : String, @page_artist_id : String, @page_year : String, @page_thumb : String,
+                 @page_tracks : Array(Track), @releases : Array(Iytm::Search::Release), @page_error : String,
+                 @page_loading : Bool)
+  end
+end
 
 HOME_PAGE = "https://github.com/sdogruyol/iytm"
 
@@ -223,9 +258,9 @@ pub class App
   # whose lyrics the view holds.
   @lyrics_asked = ""
   @lyrics_shown = ""
-  # Where the view was before Lyrics, to go back to it.
-  @before_lyrics : View = View::Search
-  @before_pl = -1
+  # Earlier places in the main panel, newest last, for the Back button.
+  @back = [] of Place
+  @ready = false
   # When the last status came, to move the lyrics on between statuses.
   @status_at = Time.monotonic
   # The playlist in view, when view is Playlist.
@@ -245,7 +280,8 @@ pub class App
   getter lib : Library
   getter tr : I18n
   getter main_list : TrackList
-  getter main_scroll : Scroll
+  getter main_scroll : ViewScroll
+  getter back_btn : Btn
   getter queue_list : TrackList
   getter info : Text
   getter now_title : Text
@@ -354,7 +390,7 @@ pub class App
       gap(16), @set_about,
       setting(@about_text, @about_desc, @about_btn),
     ] of Widget, padding: 6_f32, spacing: 10_f32)
-    @settings_scroll = Kilim.scroll(@settings)
+    @settings_scroll = ViewScroll.new(@settings)
     # The sidebar: the logo, the week's listening, where to go, the
     # playlists, how YouTube Music and the audio device stand, and Settings.
     side_items = [
@@ -370,6 +406,8 @@ pub class App
     sidebar = Kilim.column(side_items, padding: 12_f32, spacing: 2_f32, sizing: Kilim.fixed(228_f32), classes: "panel")
 
     # --- the middle: search, the list in view, what to do with a song ---
+    @back_btn = Btn.new("", Look::Normal, -> { go_back }, icon: "prev-arrow")
+    @back_btn.enabled = false
     @search = SearchBox.new("", on_change: ->(s : String) { suggest(s) }, on_submit: ->(s : String) { search(s) })
     @search.clearable = true
     @search.on_click = -> { suggest(@search.text) }
@@ -413,19 +451,19 @@ pub class App
     @add_to_btn = Btn.new("", Look::Normal, -> { add_menu_for_selected }, icon: "plus")
     @more_btn = Btn.new("", Look::Normal, -> { more_menu }, icon: "more")
     @actions = Kilim.row([] of Widget, spacing: 8_f32)
-    @main_scroll = Kilim.scroll(@main_list)
+    @main_scroll = ViewScroll.new(@main_list)
     # Home and card searches: shelves, whose selection main_list keeps.
     @shelf_view = ShelfView.new(@main_list)
     @shelf_view.on_select = ->(i : Int32) { update_actions; nil }
     @shelf_view.on_activate = ->(i : Int32) { activate_main(i); nil }
     @shelf_view.on_context = ->(i : Int32, x : Float32, y : Float32) { song_menu(x, y); nil }
-    @shelf_scroll = Kilim.scroll(@shelf_view)
+    @shelf_scroll = ViewScroll.new(@shelf_view)
     @lyrics_view.on_seek = ->(ms : Int32) { lyrics_seek(ms); nil }
     # The list, or in Lyrics the lyrics.
     @body = Kilim.column([@main_scroll] of Widget, sizing: Kilim.fill)
     # Its top fades from the playing song's colour (update_tone).
     @main_panel = FadePanel.new(Axis::Column, [
-      Kilim.row([@search, @search_btn] of Widget, spacing: 8_f32),
+      Kilim.row([@back_btn, @search, @search_btn] of Widget, spacing: 8_f32),
       @kinds_holder,
       @header,
       @body,
@@ -512,7 +550,8 @@ pub class App
     rebuild_playlists
     apply_texts
     @vol.value = @lib.volume / 100.0
-    show(View::Home)
+    show_view(View::Home)
+    @ready = true
     refresh_queue
     show_now(@last_status)
     unless @lib.problem.empty?
@@ -736,6 +775,7 @@ pub class App
     @island_holder.add(@island_box)
     @search.placeholder = @tr.t("search.placeholder")
     @search_btn.text = @tr.t("search.button")
+    @back_btn.spoken_name = @tr.t("nav.back")
     @queue_btn.text = @tr.t("act.queue")
     @queue_title.text = @tr.t("queue.heading")
     @q_now_label.text = @tr.t("queue.now")
@@ -850,6 +890,16 @@ pub class App
   # --- views ----------------------------------------------------------------
 
   def show(v : View) : Nil
+    same = v == @view
+    unless same
+      keep_place
+      @looking = nil
+    end
+    show_view(v, reset_scroll: !same)
+    nil
+  end
+
+  def show_view(v : View, reset_scroll : Bool = true) : Nil
     @view = v
     @pl = -1 unless v == View::Playlist
     @nav_search.set_active(v == View::Search)
@@ -909,12 +959,214 @@ pub class App
       @actions.add(@more_btn)
     end
     refresh_main
-    @main_list.selected = view_tracks.empty? ? nil : 0
+    if reset_scroll
+      if cards_view?
+        @main_list.selected = @entries.index { |e| e.is_a?(Iytm::Search::Card) }
+        @shelf_scroll.scroll_to(0_f32)
+      elsif v == View::Settings
+        @settings_scroll.scroll_to(0_f32)
+      elsif v != View::Lyrics
+        @main_list.selected = view_tracks.empty? ? nil : 0
+        @main_scroll.scroll_to(0_f32)
+      end
+    end
     update_actions
+    @back_btn.enabled = !@back.empty?
     if v == View::Lyrics
       @lyrics_shown = ""
       load_lyrics
     end
+    nil
+  end
+
+  def page_view?(v : View = @view) : Bool
+    v == View::Artist || v == View::Album || v == View::List
+  end
+
+  def here : Place
+    scroll = if cards_view?
+               @shelf_scroll.current_offset
+             elsif @view == View::Settings
+               @settings_scroll.current_offset
+             else
+               @main_scroll.current_offset
+             end
+    Place.new(
+      @view, @pl, @main_list.selected, scroll,
+      cards_view? ? @shelf_view.offsets.dup : [] of Float32,
+      @last_query, @search_kind,
+      @view == View::Search ? @results.dup : [] of Track,
+      @view == View::Search ? @cards.dup : [] of Iytm::Search::Card,
+      @view == View::Search ? @more_token : "",
+      @view == View::Search && @searching,
+      @page_id, @page_name, @page_artist, @page_artist_id, @page_year, @page_thumb,
+      page_view? ? @page_tracks.dup : [] of Track,
+      @view == View::Artist ? @releases.dup : [] of Iytm::Search::Release,
+      page_view? ? @page_error : "",
+      page_view? && @page_loading
+    )
+  end
+
+  def same_place?(a : Place, b : Place) : Bool
+    return false unless a.view == b.view
+    case a.view
+    when .playlist?                then a.pl == b.pl
+    when .artist?, .album?, .list? then a.page_id == b.page_id
+    when .search?                  then a.query == b.query && a.search_kind == b.search_kind
+    else                                true
+    end
+  end
+
+  def keep_place : Nil
+    return unless @ready
+    # A song's page still being looked up by song id is a stand-in, not a place to return to.
+    return if page_view? && @page_id.starts_with?("?")
+    return if @view == View::Playlist && (@pl < 0 || @pl >= @lib.playlists.size)
+    p = here
+    if last = @back.last?
+      if same_place?(last, p)
+        @back[@back.size - 1] = p
+        return
+      end
+    end
+    @back.shift if @back.size >= BACK_LIMIT
+    @back << p
+    @back_btn.enabled = true
+    nil
+  end
+
+  def can_back? : Bool
+    !@back.empty?
+  end
+
+  def clear_back : Nil
+    @back.clear
+    @back_btn.enabled = false
+    nil
+  end
+
+  # The mouse's side Back button: goes back when no dialog is in front.
+  def mouse_back : Nil
+    return if (u = @ui) && u.modal
+    go_back
+    nil
+  end
+
+  def go_back : Nil
+    now = here
+    while p = @back.pop?
+      next if p.view == View::Playlist && (p.pl < 0 || p.pl >= @lib.playlists.size)
+      next if same_place?(p, now)
+      restore_place(p)
+      @back_btn.enabled = !@back.empty?
+      return
+    end
+    @back_btn.enabled = false
+    nil
+  end
+
+  def restore_place(p : Place) : Nil
+    hide_suggestions
+    if (u = @ui) && u.overlay
+      u.hide_overlay
+    end
+    @looking = nil
+    case p.view
+    when .playlist?
+      @pl = p.pl
+    when .search?
+      changed_query = @last_query != p.query
+      same_live = !changed_query && @search_kind == p.search_kind
+      @search_kind = p.search_kind
+      @kind_btns.each_with_index { |b, i| b.set_active(Iytm::Search::KINDS[i] == p.search_kind) }
+      unless same_live
+        @gen += 1
+        @last_query = p.query
+        @search.text = p.query if changed_query
+        @loading_more = false
+        if p.searching && p.results.empty? && p.cards.empty? && !p.query.empty?
+          @searching = true
+          @results = [] of Track
+          @cards = [] of Iytm::Search::Card
+          @more_token = ""
+          send_ask(ask(p.query, "", @gen, kind: @search_kind == "songs" ? "" : @search_kind))
+        else
+          @searching = false
+          @results = p.results.dup
+          @cards = p.cards.dup
+          @more_token = p.more_token
+        end
+      end
+    when .artist?, .album?, .list?
+      @page_id = p.page_id
+      @page_list = ""
+      @page_name = p.page_name
+      @page_artist = p.page_artist
+      @page_artist_id = p.page_artist_id
+      @page_year = p.page_year
+      @page_thumb = p.page_thumb
+      if p.page_loading && p.page_tracks.empty? && p.page_error.empty?
+        @page_loading = true
+        @page_error = ""
+        @page_tracks = [] of Track
+        @releases = [] of Iytm::Search::Release
+        if p.view == View::List
+          raw_id = p.page_id.starts_with?("list:") ? p.page_id[5, p.page_id.size - 5] : p.page_id
+          @page_list = raw_id
+          send_ask(ask("", "", @gen, raw_id))
+        else
+          send_ask(ask("", "", @gen, page: p.page_id))
+        end
+      else
+        @page_loading = false
+        @page_error = p.page_error
+        @page_tracks = p.page_tracks.dup
+        @releases = p.releases.dup
+      end
+    else
+      nil
+    end
+    show_view(p.view, reset_scroll: false)
+    if cards_view?
+      rows = @main_list.rows
+      if (s = p.selected) && s >= 0 && s < rows.size && !rows[s].header
+        @main_list.selected = s
+      else
+        @main_list.selected = @entries.index { |e| e.is_a?(Iytm::Search::Card) }
+      end
+      @shelf_view.restore_offsets(p.shelf_offsets)
+      @shelf_scroll.scroll_to(p.scroll)
+    elsif p.view == View::Settings
+      @settings_scroll.scroll_to(p.scroll)
+    elsif p.view != View::Lyrics
+      n = view_tracks.size
+      @main_list.selected = if n == 0
+                              nil
+                            elsif (s = p.selected) && s >= 0 && s < n
+                              s
+                            else
+                              0
+                            end
+      @main_scroll.scroll_to(p.scroll)
+    end
+    update_actions
+    nil
+  end
+
+  def forget_playlist(gone : Int32) : Nil
+    kept = [] of Place
+    @back.each do |p|
+      if p.view == View::Playlist
+        next if p.pl == gone
+        p.pl -= 1 if p.pl > gone
+      end
+      if last = kept.last?
+        next if same_place?(last, p)
+      end
+      kept << p
+    end
+    @back = kept
+    @back_btn.enabled = !@back.empty?
     nil
   end
 
@@ -923,17 +1175,15 @@ pub class App
   # The player bar's Lyrics button: the playing song's lyrics, or back.
   def toggle_lyrics : Nil
     if @view == View::Lyrics
-      back = @before_lyrics
-      if back == View::Playlist && @before_pl >= 0 && @before_pl < @lib.playlists.size
-        @pl = @before_pl
-      elsif back == View::Playlist
-        back = View::Search
+      if @back.empty?
+        show_view(View::Home)
+      else
+        go_back
       end
-      show(back)
     else
-      @before_lyrics = @view
-      @before_pl = @pl
-      show(View::Lyrics)
+      keep_place
+      @looking = nil
+      show_view(View::Lyrics)
     end
     nil
   end
@@ -1561,7 +1811,13 @@ pub class App
     return if q.empty?
     # A new search while one runs takes its place: the worker answers the
     # old one first, and that answer, of an older number, is dropped.
-    return if @searching && q == @last_query
+    return if @searching && q == @last_query && @view == View::Search
+    if @view != View::Search
+      keep_place
+    elsif !@last_query.empty? && !@searching && q != @last_query
+      keep_place
+    end
+    @looking = nil
     @searching = true
     @last_query = q
     @lib.add_search(q)
@@ -1569,9 +1825,8 @@ pub class App
     @gen += 1
     @more_token = ""
     @loading_more = false
-    show(View::Search) unless @view == View::Search
-    refresh_main
     @cards = [] of Iytm::Search::Card
+    show_view(View::Search)
     send_ask(ask(q, "", @gen, kind: @search_kind == "songs" ? "" : @search_kind))
     nil
   end
@@ -1630,12 +1885,16 @@ pub class App
         cards.each { |c| @cards << c unless known.includes?(c.id) }
       else
         @cards = cards
-        @main_list.selected = nil
-        show(View::Search)
-        @main_list.selected = @cards.empty? ? nil : 0
+        if @view == View::Search
+          @main_list.selected = nil
+          show_view(View::Search)
+          @main_list.selected = @cards.empty? ? nil : 0
+        end
       end
-      refresh_main if @view == View::Search
-      update_actions
+      if @view == View::Search
+        refresh_main
+        update_actions
+      end
       return
     end
     page = Iytm::Search.parse_page(text)
@@ -1648,13 +1907,17 @@ pub class App
         known << t.id
         @results << t
       end
-      refresh_main if @view == View::Search
-      update_actions
+      if @view == View::Search
+        refresh_main
+        update_actions
+      end
       return
     end
     @results = page.tracks
-    @main_list.selected = nil
-    show(View::Search)
+    if @view == View::Search
+      @main_list.selected = nil
+      show_view(View::Search)
+    end
     nil
   end
 
@@ -1801,6 +2064,10 @@ pub class App
     Iytm::Store.fill_pages(@queue, id, artist_id, album_id)
     Iytm::Store.fill_pages(@results, id, artist_id, album_id)
     Iytm::Store.fill_pages(@page_tracks, id, artist_id, album_id)
+    @back.each do |p|
+      Iytm::Store.fill_pages(p.results, id, artist_id, album_id)
+      Iytm::Store.fill_pages(p.page_tracks, id, artist_id, album_id)
+    end
     nil
   end
 
@@ -1808,7 +2075,11 @@ pub class App
   # (unless *ask* is false: the page is not known yet, see look_up).
   def open_page(v : View, id : String, name : String, ask : Bool = true, thumb : String = "") : Nil
     return if id.empty?
-    @page_id = id
+    target = v == View::List ? "list:" + id : id
+    same = @view == v && @page_id == target
+    keep_place unless same
+    @looking = nil if ask
+    @page_id = target
     @page_list = ""
     @page_loading = true
     @page_error = ""
@@ -1821,13 +2092,12 @@ pub class App
     @releases = [] of Iytm::Search::Release
     if v == View::List
       # A playlist comes as the artist's list of songs does, page by page.
-      @page_id = "list:" + id
       @page_list = id
       send_ask(ask("", "", @gen, id))
     elsif ask
       send_ask(ask("", "", @gen, page: id))
     end
-    show(v)
+    show_view(v)
     nil
   end
 
@@ -2151,6 +2421,7 @@ pub class App
     p = lists.delete_at(from)
     lists.insert(to, p)
     @pl = moved_index(@pl, from, to) if @view == View::Playlist
+    @back.each { |b| b.pl = moved_index(b.pl, from, to) if b.view == View::Playlist }
     @dirty = true
     rebuild_playlists
     nil
@@ -2158,8 +2429,13 @@ pub class App
 
   def show_playlist(i : Int32) : Nil
     return if i < 0 || i >= @lib.playlists.size
+    same = @view == View::Playlist && @pl == i
+    unless same
+      keep_place
+      @looking = nil
+    end
     @pl = i
-    show(View::Playlist)
+    show_view(View::Playlist, reset_scroll: !same)
     nil
   end
 
@@ -2262,11 +2538,20 @@ pub class App
 
   def do_delete_playlist(i : Int32) : Nil
     return if i < 0 || i >= @lib.playlists.size
+    was_shown = @view == View::Playlist && @pl == i
     name = @lib.playlists[i].name
     @lib.delete_playlist(i)
     @dirty = true
+    forget_playlist(i)
+    @pl -= 1 if @view == View::Playlist && @pl > i
     rebuild_playlists
-    show(View::Search)
+    if was_shown
+      if @back.empty?
+        show_view(View::Search)
+      else
+        go_back
+      end
+    end
     say(@tr.t("info.pl_deleted", name))
     nil
   end
@@ -2620,6 +2905,7 @@ pub class App
     # Home is made anew: what is still asked for was for the old one.
     @mixes = {} of String => String
     @home_loading = false
+    clear_back
     @view = View::Settings
     set_lang(@lib.lang)
     show_island(@last_status)

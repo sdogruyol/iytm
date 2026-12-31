@@ -211,6 +211,7 @@ pub def shots(win : Kilim::Window::Window, app : App, island : IslandWindow, dir
   ["dark", "light"].each do |theme|
     app.set_theme(theme)
     app.show(View::Home)
+    app.clear_back
     app.main_list.selected = 2
     shot(win, app, dir, "#{theme}-home")
     app.show_playlist(0)

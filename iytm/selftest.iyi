@@ -25,7 +25,7 @@ import iytm/island::{IslandWindow, ISLAND_OFF, ISLAND_AWAY, ISLAND_ALWAYS, OPEN_
 {% unless flag?(:darwin) %}
 import iytm/identity::{APP_ID}
 import iytm/smtc::{SMTC_MSG}
-import iytm/media_keys::{decode, post, press, WM_HOTKEY, WM_APPCOMMAND, VK_MEDIA_PLAY_PAUSE}
+import iytm/media_keys::{decode, post, press, WM_HOTKEY, WM_APPCOMMAND, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1, VK_MEDIA_PLAY_PAUSE}
 {% end %}
 import iytm/main_window::*
 import iytm/shots::{screen_shot, started}
@@ -581,6 +581,21 @@ pub def selftest(win : Kilim::Window::Window, app : App, player : Player, bmp : 
   return fail(win, "the album of a song without its pages did not come: #{app.info.text}") unless wait(win, 300) { app.tick; !app.page_loading && app.page_id.starts_with?("MPREb") && !app.page_tracks.empty? }
   return fail(win, "a song without its pages went to #{app.page_id}, not #{song.album_id}") unless app.page_id == song.album_id
   puts "pages: a song without its pages went to its album #{app.page_name}"
+  # Back: from the album(s) to the artist's page with its songs still there,
+  # by the mouse's side Back button on Windows, and by the Back button to Search.
+  app.go_back if rel.id != song.album_id
+  {% if flag?(:darwin) %}
+    app.mouse_back
+  {% else %}
+    post(win, WM_XBUTTONDOWN, XBUTTON1 << 16, 0_i64)
+    post(win, WM_XBUTTONUP, XBUTTON1 << 16, 0_i64)
+  {% end %}
+  return fail(win, "mouse Back did not return to the artist: #{app.view}") unless wait(win, 20) { app.tick; app.view == View::Artist }
+  return fail(win, "the artist page lost its #{artist_songs} songs on Back: #{app.page_tracks.size}") unless !app.page_loading && app.page_tracks.size == artist_songs
+  if on_back = app.back_btn.on_click
+    on_back.call
+  end
+  return fail(win, "the Back button did not return to Search: #{app.view}") unless app.view == View::Search
   # The home page is the user's own: what they played, liked and listed,
   # and mixes of their artists; one of their playlists opens from it.
   app.load_home

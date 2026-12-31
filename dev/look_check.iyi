@@ -1,7 +1,7 @@
 module dev/look_check
 
 import iytm/covers::{cover_url}
-import iytm/shots::{shots_tracks}
+import iytm/shots::{shots_tracks, shots_library}
 import iytm/style::{STYLE, TYPES}
 import github.com/tuntii/kilim/kilim/css::{Stylesheet, StyleError}
 import iytm/listening::{heat, minutes_7d, level, prune, weekday}
@@ -9,6 +9,10 @@ import iytm/shelf::{step_card}
 import iytm/island::{spring, lyric_at}
 import iytm/lyrics::{Line}
 import iytm/fit::{fit, digits, digits_width}
+import iytm/media_keys::{back_mouse, WM_XBUTTONDOWN, WM_XBUTTONUP, WM_XBUTTONDBLCLK, WM_APPCOMMAND, XBUTTON1, APPCOMMAND_BROWSER_BACKWARD}
+import iytm/engine::{Player}
+import iytm/search
+import iytm/main_window::{App, View, BACK_LIMIT}
 import github.com/tuntii/kilim/kilim/canvas::{Color, Font}
 import github.com/tuntii/kilim/kilim/geom::{Size}
 import github.com/tuntii/kilim/kilim/testing::{RecordCanvas}
@@ -81,6 +85,9 @@ def main : Int32
   if why = cuts
     return fail(why)
   end
+  if why = back_navigation
+    return fail(why)
+  end
   puts "look: ok"
   0
 end
@@ -128,6 +135,77 @@ def cuts : String?
       w -= 3.5_f32
     end
   end
+  nil
+end
+
+def back_navigation : String?
+  # Windows' mouse Back messages: XBUTTON1 acts on press and double-click,
+  # eats its release so no second WM_APPCOMMAND is made, and leaves XBUTTON2.
+  x1 = XBUTTON1 << 16
+  x2 = 2_u64 << 16
+  return "XBUTTON1 down" unless back_mouse(WM_XBUTTONDOWN, x1, 0_i64) == 1
+  return "XBUTTON1 double-click" unless back_mouse(WM_XBUTTONDBLCLK, x1, 0_i64) == 1
+  return "XBUTTON1 up must be eaten without acting" unless back_mouse(WM_XBUTTONUP, x1, 0_i64) == -1
+  return "XBUTTON2 should be ignored" unless back_mouse(WM_XBUTTONDOWN, x2, 0_i64) == 0 && back_mouse(WM_XBUTTONUP, x2, 0_i64) == 0
+  return "APPCOMMAND_BROWSER_BACKWARD" unless back_mouse(WM_APPCOMMAND, 0_u64, (APPCOMMAND_BROWSER_BACKWARD | 0x8000_i64) << 16) == 1
+  return "other APPCOMMAND" unless back_mouse(WM_APPCOMMAND, 0_u64, 2_i64 << 16) == 0
+
+  app = App.new(Player.new, Channel(Iytm::Search::Ask).new(4), Channel(Iytm::Search::Ask).new(4),
+    shots_library("memory.json"), ".", offline: true)
+  return "Back starts enabled" if app.can_back? || app.back_btn.enabled
+  return "starts off Home" unless app.view == View::Home
+
+  # Home -> Playlist 0 (row 3, scrolled) -> Playlist 1 -> Liked -> Lyrics, and back.
+  app.show_playlist(0)
+  return "Back not enabled after opening a playlist" unless app.can_back? && app.back_btn.enabled
+  app.main_list.selected = 3
+  app.main_scroll.scroll_to(120_f32)
+  app.show_playlist(1)
+  app.show(View::Liked)
+  app.toggle_lyrics
+  return "Lyrics did not open" unless app.view == View::Lyrics
+  app.toggle_lyrics
+  return "Lyrics toggle did not return to Liked" unless app.view == View::Liked
+  app.go_back
+  return "expected Playlist 1, got #{app.view} (#{app.pl})" unless app.view == View::Playlist && app.pl == 1
+  app.go_back
+  return "expected Playlist 0, got #{app.view} (#{app.pl})" unless app.view == View::Playlist && app.pl == 0
+  return "Playlist 0 lost its selected row (#{app.main_list.selected.inspect})" unless app.main_list.selected == 3
+  return "Playlist 0 lost its scroll (#{app.main_scroll.current_offset})" unless app.main_scroll.current_offset == 120_f32
+  app.go_back
+  return "did not return to Home" unless app.view == View::Home && !app.can_back? && !app.back_btn.enabled
+
+  # Moving or deleting playlists updates the history's indices.
+  app.show_playlist(0)
+  wanted_name = app.lib.playlists[0].name
+  app.show_playlist(1)
+  app.show(View::Settings)
+  app.move_playlist(0, 2)
+  app.do_delete_playlist(0) # removes what moved into slot 0 (old playlist 1)
+  app.go_back
+  return "moved/deleted playlist index wrong: #{app.view} #{app.pl}" unless app.view == View::Playlist && app.lib.playlists[app.pl].name == wanted_name
+  app.clear_back
+
+  # A bare song's temporary "?id" lookup page is replaced, not left on the stack.
+  app.show(View::History)
+  bare = shots_tracks[0]
+  app.look_up(bare, View::Album)
+  app.open_page(View::Album, "MPREb_resolved", bare.album)
+  app.go_back
+  return "lookup stand-in stayed in history: #{app.view} #{app.page_id}" unless app.view == View::History
+
+  # Bounded history depth.
+  app.clear_back
+  (BACK_LIMIT + 8).times do |k|
+    k.even? ? app.show(View::Liked) : app.show(View::History)
+  end
+  steps = 0
+  while app.can_back?
+    app.go_back
+    steps += 1
+    return "history exceeded BACK_LIMIT (#{steps})" if steps > BACK_LIMIT
+  end
+  return "expected #{BACK_LIMIT} steps, got #{steps}" unless steps == BACK_LIMIT
   nil
 end
 

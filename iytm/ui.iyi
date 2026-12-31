@@ -837,6 +837,30 @@ pub class RowScroll < Scroll
   end
 end
 
+# A scroll whose offset can be put back when returning to a view: applied
+# once its new content has been measured in layout.
+pub class ViewScroll < Scroll
+  @want : Float32 = -1_f32
+
+  pub def current_offset : Float32
+    @want >= 0 ? @want : offset
+  end
+
+  pub def scroll_to(y : Float32) : Nil
+    @want = Math.max(y, 0_f32)
+    invalidate
+  end
+
+  pub def layout(r : Rect, c : Canvas) : Nil
+    super(r, c)
+    return if @want < 0 || bounds.h <= 0
+    y = @want
+    @want = -1_f32
+    b = bounds
+    reveal(Rect.new(b.x, b.y + y - offset, 1_f32, b.h))
+  end
+end
+
 # One line of a Menu; picking it closes the menu, then calls *action*.
 class MenuItem < Widget
   def initialize(@text : String, @action : -> Nil, @muted : Bool = false)

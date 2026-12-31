@@ -127,6 +127,18 @@ pub class ShelfView < Widget
     drop_caches
   end
 
+  pub def offsets : Array(Float32)
+    @offsets
+  end
+
+  pub def restore_offsets(saved : Array(Float32)) : Nil
+    saved.each_with_index do |v, k|
+      break if k >= @offsets.size
+      @offsets[k] = bounds.w > 0 ? v.clamp(0_f32, max_offset(k)) : Math.max(0_f32, v)
+    end
+    invalidate
+  end
+
   def card_h : Float32
     CARD + TEXT_H
   end

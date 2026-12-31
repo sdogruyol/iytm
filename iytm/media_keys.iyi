@@ -32,8 +32,30 @@ pub enum MediaKey
 end
 
 pub WM_KEYDOWN = 0x0100_u32
+pub WM_XBUTTONDOWN = 0x020B_u32
+pub WM_XBUTTONUP = 0x020C_u32
+pub WM_XBUTTONDBLCLK = 0x020D_u32
 pub WM_HOTKEY = 0x0312_u32
 pub WM_APPCOMMAND = 0x0319_u32
+
+pub XBUTTON1 = 1_u64
+pub APPCOMMAND_BROWSER_BACKWARD = 1_i64
+
+# What a window message means for the mouse's side Back button: 1 to go back
+# and keep the message, -1 to keep its release so Windows does not turn it
+# into a second WM_APPCOMMAND, 0 for every other message.
+pub def back_mouse(msg : UInt32, wp : UInt64, lp : Int64) : Int32
+  case msg
+  when WM_XBUTTONDOWN, WM_XBUTTONDBLCLK
+    (wp >> 16) & 0xFFFF_u64 == XBUTTON1 ? 1 : 0
+  when WM_XBUTTONUP
+    (wp >> 16) & 0xFFFF_u64 == XBUTTON1 ? -1 : 0
+  when WM_APPCOMMAND
+    (lp >> 16) & 0x0FFF == APPCOMMAND_BROWSER_BACKWARD ? 1 : 0
+  else
+    0
+  end
+end
 
 # Virtual-key codes, in the order of the hotkey ids 1 to 4.
 pub VK_MEDIA_PLAY_PAUSE = 0xB3_u32

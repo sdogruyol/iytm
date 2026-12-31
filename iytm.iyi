@@ -29,7 +29,7 @@ import iytm/identity::{take_app_id, show_icon, keep_shortcut}
 import iytm/one_copy
 import iytm/file_dialog
 import iytm/smtc::{SMTC_MSG, SMTC_SEEK, button_key}
-import iytm/media_keys::{decode, register, unregister}
+import iytm/media_keys::{decode, back_mouse, register, unregister}
 {% end %}
 import iytm/main_window::*
 import iytm/net::{Lines, next_order}
@@ -95,7 +95,7 @@ def main : Int32
   {% end %}
   win = Kilim.window("iytm", 1240, 780, app.root)
   {% if flag?(:darwin) %}
-    Iytm::Mac::App.open(win, library_path, -> { app.quit; nil }, ->(x : Float32, y : Float32, dx : Float32, notches : Bool) { app.swipe(x, y, dx, notches) })
+    Iytm::Mac::App.open(win, library_path, -> { app.quit; nil }, ->(x : Float32, y : Float32, dx : Float32, notches : Bool) { app.swipe(x, y, dx, notches) }, -> { app.mouse_back; nil })
   {% else %}
     Iytm::OneCopy.mark(win, library_path)
     show_icon(win)
@@ -187,9 +187,11 @@ def main : Int32
       # WM_SIZE: 1 is minimised, 0 and 2 are on the screen.
       app.hidden = wp == 1_u64 if msg == 0x0005_u32 && wp <= 2_u64
       app.panel_seek(wp.to_i32) if msg == SMTC_SEEK
+      b = back_mouse(msg, wp, lp)
+      app.mouse_back if b > 0
       k = msg == SMTC_MSG ? button_key(wp) : decode(msg, wp, lp)
       app.media_key(k) unless k.none?
-      msg == SMTC_MSG || msg == SMTC_SEEK || !k.none?
+      msg == SMTC_MSG || msg == SMTC_SEEK || b != 0 || !k.none?
     end
   {% end %}
 
