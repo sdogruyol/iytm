@@ -21,6 +21,7 @@ import std/indexable
 import iytm/music::{Track, clock, shuffled, moved_index, clean_name}
 import iytm/disk::{system_path}
 import iytm/backup
+import iytm/update
 import iytm/wanted::{Wanted}
 import iytm/search
 import iytm/home
@@ -53,6 +54,8 @@ import iytm/media_keys::{MediaKey}
 SAVE_EVERY_MS = 5000
 # How long autoplay waits to ask for a radio again.
 RADIO_AGAIN_MS = 15_000
+# How often GitHub is asked for a newer release while iytm stays open.
+UPDATE_EVERY_MS = 6 * 3600 * 1000
 
 pub enum View
   Search
@@ -159,6 +162,15 @@ pub class App
   # The system's file dialogs asked for: iytm.iyi runs the task that shows them
   # (run_backups), and brings what came of them to backup_answer.
   getter backups : Channel(Iytm::Backup::Ask) = Channel(Iytm::Backup::Ask).new(1)
+  # Checks for a newer release and installs it on another thread (run_updates).
+  getter updates : Channel(Iytm::Update::Ask) = Channel(Iytm::Update::Ask).new(4)
+  getter update_found : Iytm::Update::Release? = nil
+  # Set once a new version is in place, for main to start after closing.
+  getter relaunch : String? = nil
+  @update_checking = false
+  @update_installing = false
+  @update_checked_once = false
+  @last_update_check = Time.monotonic
   @theme_box : Kilim::Dropdown::Dropdown
   getter fade_box : Kilim::Dropdown::Dropdown
   getter island_box : Kilim::Dropdown::Dropdown
@@ -352,6 +364,11 @@ pub class App
     @about_text = Text.new("", Ink::Fg, Kilim.fill)
     @about_desc = Text.new("", Ink::Muted, Kilim.fill)
     @about_btn = Btn.new("", Look::Normal, -> { open_path(HOME_PAGE) }, Kilim.fixed(CONTROL_W))
+    @upd_label = Text.new("", Ink::Fg, Kilim.fill)
+    @upd_desc = Text.new("", Ink::Muted, Kilim.fill)
+    @upd_btn = Btn.new("", Look::Normal, -> { act_update }, Kilim.fixed(CONTROL_W))
+    @update_btn = Btn.new("", Look::Primary, -> { start_update }, Kilim.fill)
+    @update_holder = Kilim.column([] of Widget, spacing: 0_f32, sizing: Kilim.fill)
     @theme_desc = Text.new("", Ink::Muted, Kilim.fill)
     @lang_desc = Text.new("", Ink::Muted, Kilim.fill)
     @pl_label = Text.new("", Ink::Muted, Kilim.fill)
@@ -389,6 +406,7 @@ pub class App
       @key_rows,
       gap(16), @set_about,
       setting(@about_text, @about_desc, @about_btn),
+      setting(@upd_label, @upd_desc, @upd_btn),
     ] of Widget, padding: 6_f32, spacing: 10_f32)
     @settings_scroll = ViewScroll.new(@settings)
     # The sidebar: the logo, the week's listening, where to go, the
@@ -401,6 +419,7 @@ pub class App
       # Whole playlist rows only: a nav row is 34 high, 2 apart.
       RowScroll.new(@pl_nav, 36_f32, 2_f32),
       Rule.new, @status_label, @net_row, @dev_row, gap(4),
+      @update_holder,
       Kilim.row([@version_text, @nav_settings] of Widget),
     ] of Widget
     sidebar = Kilim.column(side_items, padding: 12_f32, spacing: 2_f32, sizing: Kilim.fixed(228_f32), classes: "panel")
@@ -750,6 +769,7 @@ pub class App
     @about_text.text = "iytm #{VERSION}"
     @about_desc.text = @tr.t("set.about_desc")
     @about_btn.text = "↗  GitHub"
+    refresh_update_ui
     @key_rows.clear
     KEYS.each { |k| @key_rows.add(key_row(k)) }
     @pl_label.text = @tr.t("nav.playlists")
@@ -2912,6 +2932,102 @@ pub class App
     nil
   end
 
+  # --- updates ----------------------------------------------------------------
+
+  def act_update : Nil
+    @update_found ? start_update : check_updates(manual: true)
+    nil
+  end
+
+  def check_updates(manual : Bool = false) : Nil
+    return if @offline || @update_checking || @update_installing
+    @update_checking = true
+    @last_update_check = Time.monotonic
+    refresh_update_ui
+    @updates.send(Iytm::Update::Ask.new(install: false, manual: manual))
+    nil
+  end
+
+  def start_update : Nil
+    rel = @update_found
+    return if rel.nil? || @offline || @update_installing
+    @update_installing = true
+    @update_checking = false
+    refresh_update_ui
+    say(@tr.t("info.update_downloading", rel.version))
+    @updates.send(Iytm::Update::Ask.new(install: true, manual: true, release: rel))
+    nil
+  end
+
+  def update_answer(a : Iytm::Update::Answer) : Nil
+    @update_checking = false
+    case a.kind
+    when Iytm::Update::AVAILABLE
+      @update_installing = false
+      @update_checked_once = true
+      was_new = (old = @update_found).nil? || old.version != a.release.version
+      @update_found = a.release
+      refresh_update_ui
+      say(@tr.t("info.update_ready", a.release.version)) if was_new || a.manual
+    when Iytm::Update::NONE
+      @update_installing = false
+      @update_checked_once = true
+      @update_found = nil
+      refresh_update_ui
+      say(@tr.t("info.update_latest", VERSION)) if a.manual
+    when Iytm::Update::INSTALLED
+      @update_installing = false
+      @relaunch = a.detail
+      say(@tr.t("info.update_restarting", a.release.version))
+      if w = @window
+        w.close
+      end
+    else
+      @update_installing = false
+      refresh_update_ui
+      say(@tr.message(a.detail), Ink::Error) if a.manual && !a.detail.empty?
+    end
+    nil
+  end
+
+  def refresh_update_ui : Nil
+    @upd_label.text = @tr.t("set.updates")
+    if rel = @update_found
+      if @update_installing
+        label = "↑  " + @tr.t("side.updating", rel.version)
+        @update_btn.text = label
+        @update_btn.enabled = false
+        @upd_desc.text = @tr.t("set.updates_downloading", rel.version)
+        @upd_btn.text = label
+        @upd_btn.enabled = false
+      else
+        label = "↑  " + @tr.t("side.update", rel.version)
+        @update_btn.text = label
+        @update_btn.enabled = true
+        @upd_desc.text = @tr.t("set.updates_ready", rel.version)
+        @upd_btn.text = label
+        @upd_btn.enabled = true
+      end
+      unless @update_holder.children.includes?(@update_btn)
+        @update_holder.clear
+        @update_holder.add(@update_btn)
+        @update_holder.add(gap(4))
+      end
+    else
+      @update_holder.clear unless @update_holder.children.empty?
+      if @update_checking
+        @upd_desc.text = @tr.t("set.updates_desc")
+        @upd_btn.text = @tr.t("set.updates_checking")
+        @upd_btn.enabled = false
+      else
+        @upd_desc.text = @update_checked_once ? @tr.t("set.updates_latest", VERSION) : @tr.t("set.updates_desc")
+        @upd_btn.text = "↻  " + @tr.t("set.updates_check")
+        @upd_btn.enabled = true
+      end
+    end
+    nil
+  end
+
   # --- the queue ------------------------------------------------------------
 
   def current_track : Track?
@@ -3258,6 +3374,10 @@ pub class App
     more_if_near_end
     radio_tick
     lyrics_clock
+    if !@offline && !@update_checking && !@update_installing && @update_found.nil? &&
+       (Time.monotonic - @last_update_check).total_milliseconds >= UPDATE_EVERY_MS
+      check_updates(manual: false)
+    end
     nil
   end
 

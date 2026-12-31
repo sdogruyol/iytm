@@ -12,11 +12,14 @@ module iytm
 
 import github.com/tuntii/kilim
 import github.com/tuntii/kilim/kilim/event::{Key}
+import std/process::{Process}
+import iytm/disk
 import iytm/search
 import iytm/engine::{Player, run_engine, run_loader}
 import iytm/store::{Library, write_saves}
 import iytm/window_app::{console?}
 import iytm/backup::{run_backups}
+import iytm/update::{run_updates}
 import iytm/covers::{Fetched}
 import iytm/island::{IslandWindow}
 {% if flag?(:darwin) %}
@@ -44,6 +47,8 @@ import iytm/audio/priority::{sound_first}
 
 # How long the engine gets to end when the window closes.
 ENGINE_END_MS = 2000
+# How long after the start GitHub is first asked for a newer release.
+UPDATE_FIRST_MS = 3000
 
 def music_dir : String
   if d = Program.env("IYTM_MUSIC")
@@ -75,6 +80,7 @@ def main : Int32
     return 0 unless Iytm::Mac::OneCopy.only?(library_path)
   {% else %}
     return 0 unless Iytm::OneCopy.only?(library_path)
+    Iytm::Update.clean_old
     # Before the window: its media session and taskbar button carry the id.
     take_app_id
   {% end %}
@@ -116,6 +122,7 @@ def main : Int32
   saves = app.saves
   saved = app.saved
   backups = app.backups
+  updates = app.updates
   owner = {{ flag?(:darwin) ? "Iytm::Mac::FileDialog".id : "Iytm::FileDialog".id }}.owner(win)
 
   results = win.inbox(Iytm::Search::Answer) { |a| app.show_results(a); nil }
@@ -127,6 +134,7 @@ def main : Int32
     app.backup_answer(a)
     nil
   end
+  updated = win.inbox(Iytm::Update::Answer) { |a| app.update_answer(a); nil }
   tidy = Keeper.new(!Program.env("IYTM_MEM").nil?)
   win.every(250) do
     {% if flag?(:darwin) %}
@@ -225,6 +233,7 @@ def main : Int32
     end
     g.spawn(unit: :new) { write_saves(saves, saved); nil }
     g.spawn(unit: :new) { run_backups(backups, owner, backed_up); nil }
+    g.spawn(unit: :new) { run_updates(updates, updated); nil }
     # Four fetchers, so a page of covers comes in about together. One of them
     # first brings the covers on disk down to their limit.
     cover_dir = Iytm::Covers.cache_dir
@@ -244,6 +253,7 @@ def main : Int32
     end
     app.restore
     {% if flag?(:release) %}
+      win.after(UPDATE_FIRST_MS) { app.check_updates; nil }
       win.run
     {% else %}
       if sd = shots_dir
@@ -255,6 +265,7 @@ def main : Int32
       elsif bmp = selftest_bmp
         code = selftest(win, app, player, bmp, media_keys)
       else
+        win.after(UPDATE_FIRST_MS) { app.check_updates; nil }
         win.run
       end
     {% end %}
@@ -268,6 +279,7 @@ def main : Int32
     cover_asks.close
     saves.close
     backups.close
+    updates.close
     player.quit
     # Stuck in the audio driver it is not waited for.
     select
@@ -275,6 +287,17 @@ def main : Int32
       nil
     when timeout(ENGINE_END_MS)
       nil
+    end
+    # The library is saved by now. The new version waits for this one to end
+    # before it reads it (one_copy); on a Mac it would take a lock still held
+    # for a second copy and end, so it gets a new file to lock.
+    if target = app.relaunch
+      {% if flag?(:darwin) %}
+        Iytm::Disk.remove("#{library_path}.lock")
+        Process.spawn("/usr/bin/open", ["-n", target])
+      {% else %}
+        Process.spawn(target)
+      {% end %}
     end
     # Leaving the group early cancels what is still running: a song the loader
     # is in the middle of should not hold the window open.

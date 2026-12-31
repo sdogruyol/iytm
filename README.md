@@ -10,7 +10,7 @@
 
 One small app with no browser inside, written in [iyi](https://iyi.dev), which is also Turkish for *good*.
 
-<a href="https://github.com/sdogruyol/iytm/releases/latest/download/iytm.exe"><img src="assets/get.svg" width="330" alt="Download iytm.exe for Windows"></a> <a href="https://github.com/sdogruyol/iytm/releases/latest/download/iytm-mac.zip"><img src="assets/get-mac.svg" width="330" alt="Download iytm-mac.zip for macOS"></a>
+<a href="https://github.com/sdogruyol/iytm/releases/latest"><img src="assets/get.svg" width="330" alt="Download iytm for Windows"></a> <a href="https://github.com/sdogruyol/iytm/releases/latest"><img src="assets/get-mac.svg" width="330" alt="Download iytm for macOS"></a>
 
 <sub>For 64-bit Windows 10 and 11, and in beta for macOS 12 or later on Apple silicon. Both warn you the first time: what to click [on Windows](#on-windows), [on a Mac](#on-a-mac)</sub>
 
@@ -24,7 +24,7 @@ One small app with no browser inside, written in [iyi](https://iyi.dev), which i
 
 ### On Windows
 
-1. **[Download iytm.exe](https://github.com/sdogruyol/iytm/releases/latest/download/iytm.exe)** and open it. That one file is the whole app.
+1. **[Download `iytm-<version>.exe`](https://github.com/sdogruyol/iytm/releases/latest)** and open it. That one file is the whole app.
 2. **Windows shows a blue warning?** Click **More info**, then **Run anyway**. It asks only the first time.
 3. **That is all.** Type a song, press `Enter` and play it. iytm is in your Start menu from now on.
 
@@ -55,11 +55,11 @@ iytm does not run while it is on.
 <summary><b>Check the file before you open it</b></summary>
 
 GitHub builds every release from the code on this page, and puts the exe's SHA-256 beside it in
-[iytm.exe.sha256](https://github.com/sdogruyol/iytm/releases/latest/download/iytm.exe.sha256). This shows
+`iytm-<version>.exe.sha256` on the [release page](https://github.com/sdogruyol/iytm/releases/latest). This shows
 the one of your file:
 
 ```powershell
-(Get-FileHash "$HOME\Downloads\iytm.exe").Hash.ToLower()
+(Get-FileHash "$HOME\Downloads\iytm-1.3.1.exe").Hash.ToLower()
 ```
 
 </details>
@@ -67,8 +67,8 @@ the one of your file:
 <details>
 <summary><b>Update, move or uninstall</b></summary>
 
-**Update:** close iytm and put the new exe in the old one's place. Your library stays. Windows may ask
-once more, as the exe is a new one.
+**Update:** click **Update** in iytm's sidebar when a new version is out, or close iytm and put the new
+exe in the old one's place. Your library stays. Windows may ask once more, as the exe is a new one.
 
 **Move:** put the exe where you like and open it once from there. The Start menu follows.
 
@@ -81,7 +81,7 @@ once more, as the exe is a new one.
 
 The Mac app is new and in beta. Something wrong with it? Please [say so](https://github.com/sdogruyol/iytm/issues).
 
-1. **[Download iytm-mac.zip](https://github.com/sdogruyol/iytm/releases/latest/download/iytm-mac.zip)**, open it, and drag **iytm** into Applications.
+1. **[Download `iytm-<version>-macos.zip`](https://github.com/sdogruyol/iytm/releases/latest)**, open it, and drag **iytm** into Applications.
 2. **Open iytm. macOS did not let it?** Click **Done**. Then, in **System Settings**, **Privacy & Security**, click **Open Anyway**. It asks only the first time.
 3. **That is all.** Type a song, press `Enter` and play it.
 
@@ -102,11 +102,11 @@ iytm needs Apple silicon, an M1 or later: iyi cannot yet run tasks side by side 
 <summary><b>Check the file before you open it</b></summary>
 
 GitHub builds the Mac app too, and puts the zip's SHA-256 beside it in
-[iytm-mac.zip.sha256](https://github.com/sdogruyol/iytm/releases/latest/download/iytm-mac.zip.sha256). This shows
+`iytm-<version>-macos.zip.sha256` on the [release page](https://github.com/sdogruyol/iytm/releases/latest). This shows
 the one of your file:
 
 ```sh
-shasum -a 256 ~/Downloads/iytm-mac.zip
+shasum -a 256 ~/Downloads/iytm-1.3.1-macos.zip
 ```
 
 </details>
@@ -114,8 +114,8 @@ shasum -a 256 ~/Downloads/iytm-mac.zip
 <details>
 <summary><b>Update, move or uninstall</b></summary>
 
-**Update:** quit iytm and put the new app in the old one's place. Your library stays. macOS may ask once
-more, as the app is a new one.
+**Update:** click **Update** in iytm's sidebar when a new version is out, or quit iytm and put the new
+app in the old one's place. Your library stays.
 
 **Move:** put the app where you like.
 
@@ -133,7 +133,8 @@ its own behind it.
 |---|---|
 | **Your computer, and nobody else** | Your likes, playlists, history, past searches and settings. They are one file: `%APPDATA%\iytm\library.json`, or `~/Library/Application Support/iytm/library.json` on a Mac |
 | **YouTube** | What any visitor without an account shows it: what you search for, open and play, your IP address, the app's language and the country your computer is set to. iytm is a new visitor at every start |
-| **Cloudflare or Google** | That you look up the addresses of YouTube's servers |
+| **Cloudflare or Google** | That you look up the addresses of YouTube's and GitHub's servers |
+| **GitHub** | That iytm checks whether a newer release is out, and downloads it when you click Update |
 | **Anyone else** | Nothing. iytm sends no statistics and no crash reports |
 
 While you type in the search box, nothing is sent: it suggests from your own past searches.
@@ -239,7 +240,7 @@ is gone while an app fills the screen.
 
 <sub>The songs, artists and lyrics in the pictures are made up.</sub>
 
-<p align="center"><a href="https://github.com/sdogruyol/iytm/releases/latest/download/iytm.exe"><img src="assets/get.svg" width="330" alt="Download iytm.exe for Windows"></a> <a href="https://github.com/sdogruyol/iytm/releases/latest/download/iytm-mac.zip"><img src="assets/get-mac.svg" width="330" alt="Download iytm-mac.zip for macOS"></a></p>
+<p align="center"><a href="https://github.com/sdogruyol/iytm/releases/latest"><img src="assets/get.svg" width="330" alt="Download iytm for Windows"></a> <a href="https://github.com/sdogruyol/iytm/releases/latest"><img src="assets/get-mac.svg" width="330" alt="Download iytm for macOS"></a></p>
 
 ## Keys
 

@@ -1,0 +1,398 @@
+# Checking GitHub for a newer tagged release, verifying its SHA-256 and
+# putting it in this copy's place.
+#
+# On Windows a running exe cannot be written over or deleted, but Windows
+# lets it be renamed in its own folder: the running one becomes
+# `iytm.exe.old`, the new one takes its place (under `iytm-<version>.exe`
+# when the running file was named that way, else under the running file's
+# own name), and the next start deletes `iytm.exe.old`. On a Mac the zip of
+# `iytm.app` is unpacked beside the bundle with `/usr/bin/ditto` and swapped
+# in. Either way, if putting the new copy in place fails, the old one is
+# renamed back before returning.
+
+@[Unsafe("binds the system's rename, on paths that end in a zero")]
+module iytm/update
+
+import std/digest::{SHA256}
+import std/file::{File}
+import std/file_utils::{FileUtils}
+import std/http::{Response, HTTPError}
+import std/json::{JSON, Any}
+import std/process::{Process, ProcessResult}
+import std/socket::{SocketError}
+import std/time::{Time}
+import std/uri::{URI}
+import github.com/tuntii/kilim/kilim/inbox::{Inbox}
+import iytm/attempt::{attempt}
+import iytm/disk
+import iytm/net::{Lines, Sent, next_order}
+import iytm/version::{VERSION}
+{% if flag?(:win32) %}
+import iytm/identity::{wide}
+
+@[Link("kernel32")]
+lib ::LibIytmMove
+  fun MoveFileExW(from : UInt16*, to : UInt16*, flags : UInt32) : Int32
+end
+{% else %}
+lib ::LibIytmMove
+  fun rename(from : UInt8*, to : UInt8*) : Int32
+end
+{% end %}
+
+pub API_URL = "https://api.github.com/repos/sdogruyol/iytm/releases/latest"
+pub RELEASES_PAGE = "https://github.com/sdogruyol/iytm/releases/latest"
+
+CHECK_TIMEOUT_MS = 15_000
+FETCH_TIMEOUT_MS = 120_000
+MIN_BINARY_BYTES = 100_000
+MAX_BINARY_BYTES = 100 * 1024 * 1024
+
+pub NONE      = 0
+pub AVAILABLE = 1
+pub INSTALLED = 2
+pub FAILED    = 3
+
+pub struct Release
+  getter version : String
+  getter asset_url : String
+  getter sha_url : String
+  getter page_url : String
+
+  def initialize(@version : String, @asset_url : String, @sha_url : String, @page_url : String)
+  end
+end
+
+pub struct Ask
+  getter install : Bool
+  getter manual : Bool
+  getter release : Release
+
+  def initialize(@install : Bool = false, @manual : Bool = false,
+                 @release : Release = Release.new("", "", "", ""))
+  end
+end
+
+pub struct Answer
+  getter kind : Int32
+  getter manual : Bool
+  getter release : Release
+  getter detail : String
+
+  def initialize(@kind : Int32, @manual : Bool = false,
+                 @release : Release = Release.new("", "", "", ""), @detail : String = "")
+  end
+end
+
+# "v1.4.0" -> "1.4.0"; "" for pre-releases or anything not digits and dots.
+pub def clean_version(tag : String) : String
+  s = tag.strip
+  s = s[1, s.bytesize - 1] if s.starts_with?("v") || s.starts_with?("V")
+  return "" if s.empty?
+  parts = s.split(".")
+  return "" if parts.size < 2 || parts.size > 4
+  return "" unless parts.all? { |p| !p.empty? && p.chars.all? { |c| c >= '0' && c <= '9' } }
+  s
+end
+
+# True when *candidate* is a stable version newer than *current*.
+pub def newer?(candidate : String, current : String) : Bool
+  a = clean_version(candidate)
+  b = clean_version(current)
+  return false if a.empty? || b.empty?
+  pa = a.split(".").map { |x| x.to_i? || 0 }
+  pb = b.split(".").map { |x| x.to_i? || 0 }
+  n = pa.size > pb.size ? pa.size : pb.size
+  n.times do |i|
+    va = pa[i]? || 0
+    vb = pb[i]? || 0
+    return true if va > vb
+    return false if va < vb
+  end
+  false
+end
+
+# Only HTTPS addresses on GitHub's own hosts are followed for updates.
+pub def trusted_url?(url : String) : Bool
+  uri = URI.parse?(url)
+  return false if uri.nil?
+  return false unless (uri.scheme || "").downcase == "https"
+  host = (uri.hostname || "").downcase
+  host == "github.com" || host == "api.github.com" || host == "objects.githubusercontent.com" ||
+    host.ends_with?(".github.com") || host.ends_with?(".githubusercontent.com")
+end
+
+# What GitHub's `releases/latest` JSON offers for this system (*mac*: macOS,
+# else Windows), when it is newer than *current* and both the package and its
+# `.sha256` file are attached; nil otherwise.
+pub def parse_release(body : String, current : String, mac : Bool) : Release?
+  j = JSON.parse?(body)
+  h = j ? j.as_h? : nil
+  return nil if h.nil?
+  return nil if (d = h["draft"]?) && d.as_bool? == true
+  return nil if (p = h["prerelease"]?) && p.as_bool? == true
+  tag = (t = h["tag_name"]?) ? (t.as_s? || "") : ""
+  ver = clean_version(tag)
+  return nil unless newer?(ver, current)
+  page = (u = h["html_url"]?) ? (u.as_s? || "") : ""
+  page = RELEASES_PAGE if page.empty? || !trusted_url?(page)
+  raw_assets = (a = h["assets"]?) ? a.as_a? : nil
+  return nil if raw_assets.nil?
+  by_name = {} of String => String
+  raw_assets.each do |entry|
+    eh = entry.as_h?
+    next if eh.nil?
+    name = (n = eh["name"]?) ? (n.as_s? || "") : ""
+    url = (dl = eh["browser_download_url"]?) ? (dl.as_s? || "") : ""
+    by_name[name] = url unless name.empty? || !trusted_url?(url)
+  end
+  wanted = mac ? ["iytm-#{ver}-macos.zip", "iytm-mac.zip"] : ["iytm-#{ver}.exe", "iytm.exe"]
+  wanted.each do |name|
+    asset = by_name[name]?
+    sha = by_name["#{name}.sha256"]?
+    if asset && sha
+      return Release.new(ver, asset, sha, page)
+    end
+  end
+  nil
+end
+
+# The 64-character lowercase hex digest at the start of a `.sha256` file; ""
+# when the text does not start with one.
+pub def parse_sha256(text : String) : String
+  trimmed = text.strip
+  return "" if trimmed.empty?
+  token = ""
+  trimmed.each_char do |c|
+    break if c == ' ' || c == '\t' || c == '\r' || c == '\n'
+    token += c.to_s
+  end
+  token = token.downcase
+  return "" unless token.bytesize == 64
+  return "" unless token.chars.all? { |c| (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') }
+  token
+end
+
+# nil when *bytes* has the expected SHA-256 and starts with the header of a
+# Windows exe or a Mac zip; else a message code.
+pub def verify_bytes(bytes : String, expected_sha256 : String, mac : Bool) : String?
+  return "update_corrupt" if bytes.bytesize < MIN_BINARY_BYTES || bytes.bytesize > MAX_BINARY_BYTES
+  want = parse_sha256(expected_sha256)
+  return "update_bad_sha" if want.empty?
+  return "update_mismatch" unless SHA256.hexdigest(bytes) == want
+  ok_head = mac ? bytes.starts_with?("PK\u0003\u0004") : bytes.starts_with?("MZ")
+  ok_head ? nil : "update_corrupt"
+end
+
+# For `<something>.app/Contents/MacOS/<bin>`, the `.app` bundle's path; nil
+# when the binary is not inside one.
+pub def mac_bundle(exe : String) : String?
+  clean = exe.gsub('\\', '/')
+  macos_dir = File.dirname(clean)
+  return nil unless Iytm::Disk.leaf(macos_dir) == "MacOS"
+  contents_dir = File.dirname(macos_dir)
+  return nil unless Iytm::Disk.leaf(contents_dir) == "Contents"
+  bundle = File.dirname(contents_dir)
+  bundle.ends_with?(".app") ? bundle : nil
+end
+
+# Where a Windows exe of *version* goes when replacing *exe*: keeps a plain
+# name like `iytm.exe`, and updates `iytm-<old>.exe` to `iytm-<version>.exe`.
+pub def windows_target(exe : String, version : String) : String
+  dir = File.dirname(exe)
+  leaf = Iytm::Disk.leaf(exe)
+  low = leaf.downcase
+  if low.starts_with?("iytm-") && low.ends_with?(".exe")
+    Iytm::Disk.system_path(File.join(dir, "iytm-#{version}.exe"))
+  else
+    exe
+  end
+end
+
+# Deletes `iytm.exe.old` left beside the running exe by the last update.
+pub def clean_old : Nil
+  {% unless flag?(:darwin) %}
+    if exe = Process.executable
+      clean_old_in(File.dirname(exe))
+    end
+  {% end %}
+  nil
+end
+
+pub def clean_old_in(dir : String) : Nil
+  Iytm::Disk.children(dir).each do |name|
+    if name == "iytm.exe.old" || name.starts_with?("iytm.exe.old.")
+      Iytm::Disk.remove(File.join(dir, name))
+    end
+  end
+  nil
+end
+
+def free_old_path(dir : String) : String
+  base = File.join(dir, "iytm.exe.old")
+  return base if Iytm::Disk.remove(base).nil?
+  n = 2
+  while n < 20
+    candidate = "#{base}.#{n}"
+    return candidate if Iytm::Disk.remove(candidate).nil?
+    n += 1
+  end
+  "#{base}.#{Time.monotonic.total_milliseconds.to_i64}"
+end
+
+# *from* renamed to *to*, in place of a file already there; false when the
+# system refuses. Called directly and not through `attempt`: between the two
+# renames of an update nothing may wait, or closing the window just then would
+# cancel the second one and leave no iytm where it was.
+def move(from : String, to : String) : Bool
+  {% if flag?(:win32) %}
+    # MOVEFILE_REPLACE_EXISTING
+    LibIytmMove.MoveFileExW(wide(from).to_unsafe, wide(to).to_unsafe, 1_u32) != 0
+  {% else %}
+    LibIytmMove.rename(from.to_unsafe, to.to_unsafe) == 0
+  {% end %}
+end
+
+# *fresh* put where *current* is, under the name *dest*, with *current* kept
+# as *old*; nil, or the path the system refused, with *current* back in place.
+def swap(current : String, old : String, fresh : String, dest : String) : String?
+  return current unless move(current, old)
+  return nil if move(fresh, dest)
+  move(old, current)
+  dest
+end
+
+# Puts *bytes* (already verified) in *exe*'s place on Windows. Answers
+# `{true, new_exe_path}` or `{false, message_code}`.
+pub def install_windows(exe : String, version : String, bytes : String) : Tuple(Bool, String)
+  dir = File.dirname(exe)
+  dest = windows_target(exe, version)
+  fresh = "#{dest}.new"
+  if Iytm::Disk.replace(fresh, bytes, flush: true)
+    return {false, "update_write\t#{Iytm::Disk.system_path(dir)}"}
+  end
+  if refused = swap(exe, free_old_path(dir), fresh, dest)
+    Iytm::Disk.remove(fresh)
+    return {false, "update_write\t#{Iytm::Disk.system_path(refused)}"}
+  end
+  {true, dest}
+end
+
+def remove_all(path : String) : Nil
+  attempt do
+    FileUtils.rm_rf(path)
+    true
+  end
+  nil
+end
+
+# Unpacks *bytes* (the verified `.zip`) and swaps the new `iytm.app` into
+# *exe*'s bundle on macOS. Answers `{true, bundle_path}` or `{false, code}`.
+pub def install_mac(exe : String, version : String, bytes : String) : Tuple(Bool, String)
+  bundle = mac_bundle(exe)
+  return {false, "update_not_bundle"} if bundle.nil?
+  parent = File.dirname(bundle)
+  stage = "#{bundle}.update"
+  remove_all(stage)
+  zip = "#{stage}/iytm-#{version}-macos.zip"
+  if Iytm::Disk.make_dir(stage) || Iytm::Disk.replace(zip, bytes, flush: true)
+    remove_all(stage)
+    return {false, "update_write\t#{parent}"}
+  end
+  ran = Process.run("/usr/bin/ditto", ["-x", "-k", zip, stage])
+  fresh = "#{stage}/iytm.app"
+  unless ran.is_a?(ProcessResult) && ran.success? && File.exists?("#{fresh}/Contents/MacOS/iytm")
+    remove_all(stage)
+    return {false, "update_unpack"}
+  end
+  old = "#{bundle}.old"
+  remove_all(old)
+  refused = swap(bundle, old, fresh, bundle)
+  remove_all(stage)
+  return {false, "update_write\t#{refused}"} if refused
+  remove_all(old)
+  {true, bundle}
+end
+
+def under_temp?(exe : String) : Bool
+  temp = Program.env("TEMP") || ""
+  !temp.empty? && exe.downcase.starts_with?(temp.downcase)
+end
+
+def headers : Hash(String, String)
+  {"Accept" => "application/vnd.github+json", "User-Agent" => "iytm/#{VERSION}"}
+end
+
+def check_latest(lines : Lines, manual : Bool) : Answer | Cancelled
+  r = lines.request("GET", API_URL, headers, timeout_ms: CHECK_TIMEOUT_MS)
+  return r if r.is_a?(Cancelled)
+  if r.is_a?(SocketError) || r.is_a?(HTTPError)
+    return Answer.new(FAILED, manual, detail: "update_net\t#{r.message}")
+  end
+  unless r.status == 200
+    return Answer.new(FAILED, manual, detail: "update_status\t#{r.status}")
+  end
+  mac = {{ flag?(:darwin) }}
+  if rel = parse_release(r.body, VERSION, mac)
+    Answer.new(AVAILABLE, manual, rel)
+  else
+    Answer.new(NONE, manual)
+  end
+end
+
+def download_and_install(lines : Lines, rel : Release) : Answer | Cancelled
+  exe = Process.executable
+  return Answer.new(FAILED, true, rel, "update_no_exe") if exe.nil? || exe.empty?
+  {% if flag?(:darwin) %}
+    return Answer.new(FAILED, true, rel, "update_not_bundle") if mac_bundle(exe).nil?
+  {% else %}
+    return Answer.new(FAILED, true, rel, "update_temp") if under_temp?(exe)
+  {% end %}
+  return Answer.new(FAILED, true, rel, "update_bad_sha") unless trusted_url?(rel.sha_url) && trusted_url?(rel.asset_url)
+  sha_resp = lines.request("GET", rel.sha_url, {"User-Agent" => "iytm/#{VERSION}"}, timeout_ms: CHECK_TIMEOUT_MS)
+  return sha_resp if sha_resp.is_a?(Cancelled)
+  if sha_resp.is_a?(SocketError) || sha_resp.is_a?(HTTPError)
+    return Answer.new(FAILED, true, rel, "update_net\t#{sha_resp.message}")
+  end
+  return Answer.new(FAILED, true, rel, "update_status\t#{sha_resp.status}") unless sha_resp.status == 200
+  want_sha = parse_sha256(sha_resp.body)
+  return Answer.new(FAILED, true, rel, "update_bad_sha") if want_sha.empty?
+
+  sent = lines.fetch(rel.asset_url, {"User-Agent" => "iytm/#{VERSION}"}, timeout_ms: FETCH_TIMEOUT_MS)
+  return sent if sent.is_a?(Cancelled)
+  if sent.is_a?(SocketError) || sent.is_a?(HTTPError)
+    return Answer.new(FAILED, true, rel, "update_net\t#{sent.message}")
+  end
+  return Answer.new(FAILED, true, rel, "update_status\t#{sent.status}") unless sent.status == 200
+  mac = {{ flag?(:darwin) }}
+  if why = verify_bytes(sent.body, want_sha, mac)
+    return Answer.new(FAILED, true, rel, why)
+  end
+  ok, where = {{ flag?(:darwin) ? "install_mac(exe, rel.version, sent.body)".id : "install_windows(exe, rel.version, sent.body)".id }}
+  ok ? Answer.new(INSTALLED, true, rel, where) : Answer.new(FAILED, true, rel, where)
+end
+
+# What came of *ask*; a failure like any other when something in here panics,
+# so that the music goes on and the next ask is still answered.
+def answer(ask : Ask, lines : Lines) : Answer | Cancelled
+  got = attempt { ask.install ? download_and_install(lines, ask.release) : check_latest(lines, ask.manual) }
+  return got unless got.is_a?(Panicked)
+  Answer.new(FAILED, ask.manual, ask.release, "update_broken\t#{got.message}")
+end
+
+# Worker task: checks for updates and installs one when asked.
+pub def run_updates(asks : Channel(Ask), answers : Inbox(Answer)) : Nil
+  lines = Lines.new
+  loop do
+    case ask = next_order(asks, lines)
+    in Ask
+      ans = answer(ask, lines)
+      break if ans.is_a?(Cancelled)
+      answers.send(ans)
+    in ChannelClosed then break
+    in Cancelled     then break
+    end
+  end
+  lines.close
+  nil
+end

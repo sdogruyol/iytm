@@ -1,0 +1,150 @@
+# Checks iytm/update without the network: version ordering, parsing GitHub's
+# release JSON for Windows and macOS, SHA-256 verification, replacing an exe
+# in place (both `iytm.exe` and `iytm-<old>.exe`) and cleaning up `.old`.
+# IYTM_DIR names a scratch folder when set.
+
+module dev/update_check
+
+import std/digest::{SHA256}
+import std/dir::{Dir}
+import std/file::{File}
+import std/file_utils::{FileUtils}
+import iytm/disk
+import iytm/update::*
+import iytm/shots::{shots_library}
+import iytm/engine::{Player}
+import iytm/search
+import iytm/main_window::{App}
+
+SAMPLE_RELEASE = <<-JSON
+{
+  "tag_name": "v1.4.0",
+  "draft": false,
+  "prerelease": false,
+  "html_url": "https://github.com/sdogruyol/iytm/releases/tag/v1.4.0",
+  "assets": [
+    {
+      "name": "iytm-1.4.0.exe",
+      "browser_download_url": "https://github.com/sdogruyol/iytm/releases/download/v1.4.0/iytm-1.4.0.exe"
+    },
+    {
+      "name": "iytm-1.4.0.exe.sha256",
+      "browser_download_url": "https://github.com/sdogruyol/iytm/releases/download/v1.4.0/iytm-1.4.0.exe.sha256"
+    },
+    {
+      "name": "iytm-1.4.0-macos.zip",
+      "browser_download_url": "https://github.com/sdogruyol/iytm/releases/download/v1.4.0/iytm-1.4.0-macos.zip"
+    },
+    {
+      "name": "iytm-1.4.0-macos.zip.sha256",
+      "browser_download_url": "https://github.com/sdogruyol/iytm/releases/download/v1.4.0/iytm-1.4.0-macos.zip.sha256"
+    }
+  ]
+}
+JSON
+
+WINDOWS_ONLY_RELEASE = <<-JSON
+{
+  "tag_name": "v1.4.0",
+  "draft": false,
+  "prerelease": false,
+  "assets": [
+    {
+      "name": "iytm-1.4.0.exe",
+      "browser_download_url": "https://github.com/sdogruyol/iytm/releases/download/v1.4.0/iytm-1.4.0.exe"
+    },
+    {
+      "name": "iytm-1.4.0.exe.sha256",
+      "browser_download_url": "https://github.com/sdogruyol/iytm/releases/download/v1.4.0/iytm-1.4.0.exe.sha256"
+    }
+  ]
+}
+JSON
+
+def scratch_root : String
+  base = Program.env("IYTM_DIR") || Program.env("TEMP") || "/tmp"
+  "#{base}/iytm-update-check"
+end
+
+def main : Int32
+  return fail("clean_version") unless clean_version("v1.4.0") == "1.4.0" && clean_version("1.10.2") == "1.10.2"
+  return fail("pre-release accepted") unless clean_version("v1.4.0-beta.1").empty? && clean_version("v1.4.0-rc1").empty?
+  return fail("newer?") unless newer?("v1.4.0", "1.3.0") && newer?("1.10.0", "1.3.0") && newer?("2.0.0", "1.9.9")
+  return fail("same or older") if newer?("1.3.0", "1.3.0") || newer?("1.2.9", "1.3.0") || newer?("v1.4.0-rc1", "1.3.0")
+
+  return fail("trusted_url?") unless trusted_url?("https://github.com/sdogruyol/iytm/releases/download/v1.4.0/iytm-1.4.0.exe") &&
+                                     trusted_url?("https://objects.githubusercontent.com/github-production-release-asset/x")
+  return fail("untrusted url accepted") if trusted_url?("http://github.com/sdogruyol/iytm") ||
+                                           trusted_url?("https://evil.example.com/github.com/iytm.exe")
+
+  win_rel = parse_release(SAMPLE_RELEASE, "1.3.0", false)
+  mac_rel = parse_release(SAMPLE_RELEASE, "1.3.0", true)
+  return fail("Windows release not found") unless win_rel && win_rel.version == "1.4.0" && win_rel.asset_url.ends_with?("/iytm-1.4.0.exe")
+  return fail("Mac release not found") unless mac_rel && mac_rel.version == "1.4.0" && mac_rel.asset_url.ends_with?("/iytm-1.4.0-macos.zip")
+  return fail("already on 1.4.0") unless parse_release(SAMPLE_RELEASE, "1.4.0", false).nil?
+  return fail("draft accepted") unless parse_release(SAMPLE_RELEASE.sub("\"draft\": false", "\"draft\": true"), "1.3.0", false).nil?
+  return fail("prerelease accepted") unless parse_release(SAMPLE_RELEASE.sub("\"prerelease\": false", "\"prerelease\": true"), "1.3.0", false).nil?
+  # While the Mac CI job is still building, a Mac does not offer a half-published release.
+  return fail("Mac offered before its zip is uploaded") unless parse_release(WINDOWS_ONLY_RELEASE, "1.3.0", true).nil?
+  return fail("Windows refused while Mac is still building") if parse_release(WINDOWS_ONLY_RELEASE, "1.3.0", false).nil?
+
+  fake_exe = "MZ" + ("a" * 120_000)
+  fake_zip = "PK\u0003\u0004" + ("b" * 120_000)
+  exe_sha = SHA256.hexdigest(fake_exe)
+  zip_sha = SHA256.hexdigest(fake_zip)
+  return fail("parse_sha256") unless parse_sha256("#{exe_sha.upcase}  iytm-1.4.0.exe\r\n") == exe_sha
+  return fail("short sha accepted") unless parse_sha256("abcd  iytm.exe").empty?
+  return fail("verify exe") unless verify_bytes(fake_exe, "#{exe_sha}  iytm-1.4.0.exe", false).nil?
+  return fail("verify zip") unless verify_bytes(fake_zip, "#{zip_sha}  iytm-1.4.0-macos.zip\n", true).nil?
+  return fail("wrong sha accepted") unless verify_bytes(fake_exe, "#{zip_sha}  iytm-1.4.0.exe", false) == "update_mismatch"
+  return fail("wrong magic accepted") unless verify_bytes(fake_zip, "#{zip_sha}  iytm-1.4.0.exe", false) == "update_corrupt"
+
+  return fail("mac_bundle") unless mac_bundle("/Applications/iytm.app/Contents/MacOS/iytm") == "/Applications/iytm.app"
+  return fail("non-bundle") unless mac_bundle("/tmp/iyi-build/iytm").nil?
+
+  # Replacing both `iytm.exe` and `iytm-1.3.0.exe` in a scratch folder.
+  dir = scratch_root
+  FileUtils.rm_rf(dir)
+  Dir.mkdir_p(dir)
+  plain = File.join(dir, "iytm.exe")
+  File.write(plain, "old-plain")
+  ok, dest = install_windows(plain, "1.4.0", fake_exe)
+  return fail("install plain: #{dest}") unless ok && dest == plain && File.read(plain) == fake_exe && File.exists?(File.join(dir, "iytm.exe.old"))
+  clean_old_in(dir)
+  return fail("clean_old left iytm.exe.old") if File.exists?(File.join(dir, "iytm.exe.old"))
+
+  versioned = Iytm::Disk.system_path(File.join(dir, "iytm-1.3.0.exe"))
+  File.write(versioned, "old-versioned")
+  ok2, dest2 = install_windows(versioned, "1.4.0", fake_exe)
+  want2 = Iytm::Disk.system_path(File.join(dir, "iytm-1.4.0.exe"))
+  return fail("install versioned: #{dest2} != #{want2}") unless ok2 && dest2 == want2 && !File.exists?(versioned) && File.read(want2) == fake_exe
+  clean_old_in(dir)
+
+  # The new one cannot be put in place (a folder has its name): the old one is back.
+  File.write(versioned, "old-versioned")
+  FileUtils.rm_rf(want2)
+  Dir.mkdir_p(File.join(want2, "in the way"))
+  ok3, why3 = install_windows(versioned, "1.4.0", fake_exe)
+  return fail("a failed install said #{why3}") if ok3 || !why3.starts_with?("update_write\t")
+  return fail("a failed install lost the old exe") unless File.exists?(versioned) && File.read(versioned) == "old-versioned"
+  return fail("a failed install left its download") if File.exists?("#{want2}.new")
+  FileUtils.rm_rf(dir)
+
+  # The window shows the sidebar Update button once an update answer arrives.
+  app = App.new(Player.new, Channel(Iytm::Search::Ask).new(4), Channel(Iytm::Search::Ask).new(4),
+    shots_library("memory.json"), ".", offline: true)
+  return fail("update shown at start") unless app.update_found.nil?
+  if rel = win_rel
+    app.update_answer(Answer.new(AVAILABLE, false, rel))
+    return fail("update answer not kept") unless (f = app.update_found) && f.version == "1.4.0"
+  end
+  puts "update: ok"
+  0
+end
+
+def fail(why : String) : Int32
+  puts "update check FAIL: #{why}"
+  1
+end
+
+exit main

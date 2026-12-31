@@ -108,6 +108,10 @@ jobs:
         shell: bash
         run: IYTM_DIR="$RUNNER_TEMP" iyi run dev/cover_check.iyi
 
+      - name: Updates (version order, release assets, SHA-256 and replacing the exe)
+        shell: bash
+        run: IYTM_DIR="$RUNNER_TEMP" iyi run dev/update_check.iyi
+
       - name: Look (sidebar numbers, shelf keys, island spring, texts cut to a width)
         shell: bash
         run: iyi run dev/look_check.iyi
@@ -200,19 +204,23 @@ jobs:
           path: shots
           if-no-files-found: warn
 
-      - name: Checksum
+      - name: Package
         shell: pwsh
         run: |
-          $h = (Get-FileHash iytm.exe -Algorithm SHA256).Hash.ToLower()
-          "$h  iytm.exe" | Out-File -Encoding ascii -NoNewline iytm.exe.sha256
-          Get-Content iytm.exe.sha256
+          $ver = [regex]::Match((Get-Content -Raw iytm/version.iyi), 'pub VERSION = "([^"]+)"').Groups[1].Value
+          if (-not $ver) { throw "no version in iytm/version.iyi" }
+          $exe = "iytm-$ver.exe"
+          Copy-Item iytm.exe $exe
+          $h = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          "$h  $exe" | Out-File -Encoding ascii -NoNewline "$exe.sha256"
+          Get-Content "$exe.sha256"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: iytm
+          name: iytm-windows
           path: |
-            iytm.exe
-            iytm.exe.sha256
+            iytm-*.exe
+            iytm-*.exe.sha256
             LICENSE
             THIRD-PARTY.txt
           if-no-files-found: error
@@ -254,7 +262,7 @@ jobs:
         run: |
           export IYTM_DATA="$RUNNER_TEMP/check/library.json" IYTM_DIR="$RUNNER_TEMP" IYTM_WEBM=dev/fixtures/tone.webm
           mkdir -p "$RUNNER_TEMP/check"
-          for c in library backup disk cover look webm; do
+          for c in library backup disk cover update look webm; do
             echo "== $c"
             iyi run dev/${c}_check.iyi
           done
@@ -266,12 +274,15 @@ jobs:
       - name: The app
         run: |
           dev/mac_app.sh .
-          ditto -c -k --keepParent iytm.app iytm-mac.zip
-          shasum -a 256 iytm-mac.zip | tee iytm-mac.zip.sha256
+          ver="$(sed -n 's/^pub VERSION = "\(.*\)"$/\1/p' iytm/version.iyi)"
+          [ -n "$ver" ] || { echo "no version in iytm/version.iyi"; exit 1; }
           if [ "${GITHUB_REF#refs/tags/v}" != "$GITHUB_REF" ]; then
             have="$(plutil -extract CFBundleShortVersionString raw iytm.app/Contents/Info.plist)"
             [ "$have" = "${GITHUB_REF#refs/tags/v}" ] || { echo "iytm/version.iyi is $have, the tag $GITHUB_REF"; exit 1; }
           fi
+          zip="iytm-${ver}-macos.zip"
+          ditto -c -k --keepParent iytm.app "$zip"
+          shasum -a 256 "$zip" | tee "${zip}.sha256"
 
       # The window and the island drawn from a made-up library, no network. A debug
       # build: the release one has no tests in it.
@@ -293,10 +304,10 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: iytm-mac
+          name: iytm-macos
           path: |
-            iytm-mac.zip
-            iytm-mac.zip.sha256
+            iytm-*-macos.zip
+            iytm-*-macos.zip.sha256
           if-no-files-found: error
 
   # A tag v* makes a GitHub Release with the exe that passed the checks above. It
@@ -313,7 +324,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
-          name: iytm
+          name: iytm-windows
       # The notes are docs/releases/<tag>.md when it is there, else the tag's message.
       # A release made by hand before is kept and gets the new files.
       - name: Publish
@@ -321,7 +332,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="$GITHUB_REF_NAME"
-          files="iytm.exe iytm.exe.sha256 LICENSE THIRD-PARTY.txt"
+          ver="${tag#v}"
+          files="iytm-${ver}.exe iytm-${ver}.exe.sha256 LICENSE THIRD-PARTY.txt"
           if gh release view "$tag" > /dev/null 2>&1; then
             gh release upload "$tag" $files --clobber
           elif [ -f "docs/releases/$tag.md" ]; then
@@ -342,9 +354,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: iytm-mac
+          name: iytm-macos
       - name: Add the Mac app
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release upload "$GITHUB_REF_NAME" iytm-mac.zip iytm-mac.zip.sha256 --clobber
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          gh release upload "$GITHUB_REF_NAME" "iytm-${ver}-macos.zip" "iytm-${ver}-macos.zip.sha256" --clobber

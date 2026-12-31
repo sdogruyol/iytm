@@ -128,6 +128,7 @@ what it was working on and nothing more (`iytm/attempt.iyi`).
 | `iytm/lang.iyi` | The texts, in English and Turkish |
 | `iytm/store.iyi`, `song_json.iyi` | The library file |
 | `iytm/backup.iyi`, `file_dialog.iyi` | Backups, and Windows' own dialogs to choose their file |
+| `iytm/update.iyi` | Checking GitHub for a new release, verifying its SHA-256 and replacing the app |
 | `iytm/listening.iyi` | Seconds listened per hour, for the sidebar's week |
 | `iytm/net.iyi` | Every request: host names, connections |
 | `iytm/search.iyi`, `slim.iyi` | Search, Home, playlists, radios, artists and albums over InnerTube |
@@ -171,6 +172,7 @@ These need no network and no sound card, and CI runs them:
 | `loudness_check` | How far loud and quiet songs are evened out |
 | `jpeg_check` | `dev/fixtures/*.jpg` against libjpeg's pixels |
 | `cover_check` | The limits of the covers on disk and in memory |
+| `update_check` | Release version comparison, GitHub release assets, SHA-256 check and replacing the exe |
 | `look_check` | The stylesheet, the sidebar's numbers, the shelves' keys, the island's spring |
 
 These need an audio device: `tone_check`, `fade_check`, `device_check` (CI runs its one part that
@@ -220,10 +222,11 @@ and the exe as artifacts. A second job does the same on a Mac, as far as it appl
    compile `assets/iytm.res`.
 2. Tag the commit and push the tag: `git tag -a vX.Y.Z -m "iytm X.Y.Z"`, `git push origin vX.Y.Z`.
 
-CI refuses an exe whose version is not the tag's, and makes the GitHub release with the exe, its
-SHA-256, `LICENSE` and `THIRD-PARTY.txt`. The release notes are `docs/releases/vX.Y.Z.md` when it is
-there, else the tag's message. The Mac app and its SHA-256 are added once the Mac job has passed. The
-release does not wait for them: if that job fails, run the failed jobs again.
+CI refuses an exe whose version is not the tag's, and makes the GitHub release with
+`iytm-<version>.exe`, its SHA-256, `LICENSE` and `THIRD-PARTY.txt`. The release notes are
+`docs/releases/vX.Y.Z.md` when it is there, else the tag's message. `iytm-<version>-macos.zip` and its
+SHA-256 are added once the Mac job has passed. The release does not wait for them: if that job fails,
+run the failed jobs again.
 
 ## What YouTube can break
 
